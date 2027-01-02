@@ -14,7 +14,9 @@
 //! - [`handle_verify_email_link`] — a GET on the API's verify URL (the shape
 //!   links had before the page did): forwards to the page and claims nothing.
 //! - [`handle_confirm_email`] — the page's button: claims the token, stamps the
-//!   address as proven, and applies the approval decision.
+//!   address as proven, and applies the approval decision. Pressed in another
+//!   browser than the one the account was registered in, it also replaces the
+//!   password: the page asks for a new one.
 //! - [`handle_resend_verification`] — re-issues a link for an address, or for
 //!   a link that no longer verifies, answering identically whether or not the
 //!   account exists.
@@ -36,16 +38,19 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::Json;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
-use tracing::{error, info, warn};
+use tracing::{error, info, warn, Instrument};
 
-use crate::signup_guards::{client_address, meter_sign_up};
+use crate::registering_browser::RegisteringBrowser;
+use crate::signup_guards::client_address;
 use crate::AuthRoutesContext;
 use dravr_tronc::dates::{Elapsed, Timestamp};
+use pierre_config::constants::password_reset;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{User, UserStatus};
 use pierre_middleware::PeerAddress;
 use pierre_services::email_verification::resolve_settings;
 use pierre_services::link_token::{generate_link_token, split_link_token};
+use pierre_services::signup_guards::meter_sign_up;
 
 /// Issue a verification link for `user_id` and email it.
 ///
@@ -239,11 +244,40 @@ pub(crate) enum ConfirmOutcome {
     Invalid,
 }
 
+/// What the confirmation page is answered.
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct ConfirmAnswer {
+    status: ConfirmOutcome,
+    /// The single-use code the page sets a new password with, when confirming
+    /// replaced the one on the account
+    #[serde(
+        serialize_with = "pierre_core::secret::serialize_exposed_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    reset_token: Option<SecretString>,
+}
+
+impl From<ConfirmOutcome> for ConfirmAnswer {
+    fn from(status: ConfirmOutcome) -> Self {
+        Self {
+            status,
+            reset_token: None,
+        }
+    }
+}
+
 /// `POST /api/auth/verify-email` with `{ "token": … }`
 ///
 /// Claims the token, stamps the address as proven, and applies the approval
 /// decision — which promotes the account to Active when auto-approval says so,
 /// and otherwise leaves it Pending but verified.
+///
+/// Opening the link proves the address, not that the person chose the
+/// password: anyone can register an address. Pressed in the browser that
+/// registered, nothing more happens. From any other, the password and every
+/// session and key end with the proof
+/// ([`AuthService::prove_address`](pierre_services::auth::AuthService::prove_address)),
+/// and the answer carries a `reset_token` for `POST /api/auth/complete-reset`.
 ///
 /// A token that no longer verifies is not the end of it. When the caller holds
 /// the whole token of a link this server issued, the answer is about that
@@ -269,14 +303,35 @@ pub(crate) async fn handle_confirm_email(
 ) -> Result<Response, AppError> {
     let client = client_address(&resources.rate_limiter, peer, &headers);
     meter_sign_up(&resources.rate_limiter, client).await?;
-    let outcome = confirm(&resources, request.token.expose_secret()).await?;
-    Ok((StatusCode::OK, Json(json!({ "status": outcome }))).into_response())
+    let browser = RegisteringBrowser::recognize(&headers);
+    // Replacing a password takes seconds, and the link is spent first: a page
+    // closed meanwhile must not leave the address unproven.
+    let background = resources.background.clone();
+    let answer = background
+        .spawn(
+            async move {
+                confirm(
+                    &resources,
+                    request.token.expose_secret(),
+                    browser.as_ref().map(RegisteringBrowser::hash),
+                )
+                .await
+            }
+            .in_current_span(),
+        )
+        .await
+        .map_err(|e| AppError::internal(format!("The confirmation did not finish: {e}")))??;
+    Ok((StatusCode::OK, Json(answer)).into_response())
 }
 
 /// The confirmation itself, apart from its HTTP shape.
-async fn confirm(resources: &AuthRoutesContext, token: &str) -> Result<ConfirmOutcome, AppError> {
+async fn confirm(
+    resources: &AuthRoutesContext,
+    token: &str,
+    browser: Option<&str>,
+) -> Result<ConfirmAnswer, AppError> {
     let Some((selector, verifier_hash)) = split_link_token(token) else {
-        return Ok(ConfirmOutcome::Invalid);
+        return Ok(ConfirmOutcome::Invalid.into());
     };
     let repo = &resources.repos.email_verification;
 
@@ -285,25 +340,16 @@ async fn confirm(resources: &AuthRoutesContext, token: &str) -> Result<ConfirmOu
         Err(e) if e.is_server_fault() => return Err(e),
         Err(e) => {
             info!(error = %e, "verification token refused; checking whose link it is");
-            return spent_link_outcome(resources, &selector, &verifier_hash).await;
+            return spent_link_outcome(resources, &selector, &verifier_hash)
+                .await
+                .map(ConfirmAnswer::from);
         }
     };
 
-    let first_proof = repo.mark_verified(user_id).await?;
-    let status = match resources
+    let proof = resources
         .account_service()
-        .apply_approval_after_verification(user_id, first_proof)
-        .await
-    {
-        Ok(status) => status,
-        Err(e) => {
-            // The address is proven and stamped; only the promotion failed. Send
-            // the user on as verified — their next login re-runs the same
-            // decision, so this self-heals rather than stranding them.
-            warn!(error = %e, user_id = %user_id, "approval decision failed after verification");
-            UserStatus::Pending
-        }
-    };
+        .prove_address(user_id, browser)
+        .await?;
 
     // No `notify` event here on purpose. `user.email_verified` would be a
     // genuinely useful funnel step — signup → verified → connected — but the
@@ -311,7 +357,42 @@ async fn confirm(resources: &AuthRoutesContext, token: &str) -> Result<ConfirmOu
     // cross-repo change plus a rev bump before the platform can emit it.
     // The fact itself is durable in `users.email_verified_at`, so nothing is
     // lost by adding the event when contremaitre is next touched.
-    Ok(proven(status))
+    Ok(ConfirmAnswer {
+        status: proven(proof.status),
+        reset_token: if proof.password_discarded {
+            new_password_code(resources, user_id).await
+        } else {
+            None
+        },
+    })
+}
+
+/// Mint the code that sets a new password on `user_id`, whose own was just
+/// replaced. `None` when it cannot be stored: the address is proven all the
+/// same, and "Forgot password" mails the person another.
+async fn new_password_code(
+    resources: &AuthRoutesContext,
+    user_id: uuid::Uuid,
+) -> Option<SecretString> {
+    let generated = generate_link_token();
+    match resources
+        .repos
+        .password_reset
+        .store_token_with_ttl(
+            user_id,
+            &generated.selector,
+            &generated.verifier_hash,
+            password_reset::CREATED_BY_SELF_SERVICE,
+            password_reset::CODE_TTL_MINUTES,
+        )
+        .await
+    {
+        Ok(_) => Some(SecretString::from(generated.token)),
+        Err(e) => {
+            error!(user_id = %user_id, error = %e, "Address proven but no code stored to set a new password");
+            None
+        }
+    }
 }
 
 /// The outcome for a token `consume_token` refused: used, expired, locked out,
@@ -391,14 +472,14 @@ pub(crate) async fn handle_resend_verification(
     let client = client_address(&resources.rate_limiter, peer, &headers);
     meter_sign_up(&resources.rate_limiter, client).await?;
 
-    let user = match (request.email, request.token) {
+    let account = match (request.email, request.token) {
         (Some(email), None) => {
             if !email.contains('@') || email.len() < 5 {
                 return Err(AppError::invalid_input("Invalid email format"));
             }
-            resources.repos.users.get_by_email(&email).await
+            NamedAccount::ByEmail(email)
         }
-        (None, Some(token)) => link_owner(&resources, token.expose_secret()).await,
+        (None, Some(token)) => NamedAccount::ByLink(token),
         (None, None) => {
             return Err(AppError::invalid_input(
                 "Name the account by email or by link",
@@ -410,40 +491,54 @@ pub(crate) async fn handle_resend_verification(
             ))
         }
     };
-    let user = match user {
-        Ok(Some(user)) => user,
-        Ok(None) => {
-            info!("resend-verification for unknown account (anti-enumeration)");
-            return Ok((StatusCode::OK, Json(neutral)).into_response());
-        }
-        Err(e) => {
-            // The caller still gets the neutral answer; only the log knows the
-            // lookup failed rather than finding no account.
-            error!(error = %e, "resend-verification could not look up the account");
-            return Ok((StatusCode::OK, Json(neutral)).into_response());
-        }
-    };
 
-    // Already proven — silently do nothing rather than mail a pointless link.
+    // After the answer, so its time says nothing about the account either.
+    let background = resources.background.clone();
+    background.spawn(
+        async move {
+            if let Err(e) = resend_link(&resources, account).await {
+                error!(error = %e, "resend-verification could not be carried out");
+            }
+        }
+        .in_current_span(),
+    );
+
+    Ok((StatusCode::OK, Json(neutral)).into_response())
+}
+
+/// How a resend names its account: the address, or a link it was sent.
+enum NamedAccount {
+    ByEmail(String),
+    ByLink(SecretString),
+}
+
+/// Mail `account` a new confirmation link, unless it does not exist or its
+/// address is already proven.
+async fn resend_link(resources: &AuthRoutesContext, account: NamedAccount) -> AppResult<()> {
+    let user = match account {
+        NamedAccount::ByEmail(email) => resources.repos.users.get_by_email(&email).await?,
+        NamedAccount::ByLink(token) => link_owner(resources, token.expose_secret()).await?,
+    };
+    let Some(user) = user else {
+        info!("resend-verification for unknown account (anti-enumeration)");
+        return Ok(());
+    };
     if resources
         .repos
         .email_verification
         .is_verified(user.id)
-        .await
-        .unwrap_or(false)
+        .await?
     {
-        return Ok((StatusCode::OK, Json(neutral)).into_response());
+        return Ok(());
     }
-
     issue_verification_email(
-        &resources,
+        resources,
         user.id,
         &user.email,
         user.display_name.as_deref(),
     )
     .await;
-
-    Ok((StatusCode::OK, Json(neutral)).into_response())
+    Ok(())
 }
 
 /// The account a link was issued to, when the caller holds its whole token.

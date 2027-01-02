@@ -12,6 +12,8 @@ import { useOnlineStatus } from '../hooks/useOnlineStatus';
 // sign-in never downloads it.
 import { isFirebaseEnabled } from '../firebase/config';
 import { describeGoogleFailure } from '../firebase/googleFailure';
+import { holdGoogleSignUp } from '../firebase/heldGoogleSignUp';
+import { isHumanCheckRequired } from '@pierre/ui-logic';
 import { Button } from './ui';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
@@ -65,9 +67,10 @@ export default function Login({ onNavigateToRegister, onNavigateToForgotPassword
   useEffect(() => {
     let cancelled = false;
     void (async () => {
+      let idToken: string | null = null;
       try {
         const { getGoogleRedirectResult } = await import('../firebase/firebase');
-        const idToken = await getGoogleRedirectResult();
+        idToken = await getGoogleRedirectResult();
         if (!idToken || cancelled) {
           return;
         }
@@ -75,6 +78,13 @@ export default function Login({ onNavigateToRegister, onNavigateToForgotPassword
         await loginWithFirebase(idToken);
       } catch (err: unknown) {
         if (cancelled) {
+          return;
+        }
+        // A newcomer's account needs the bot check, which the create-account
+        // form carries: it takes the sign-up over from here.
+        if (idToken && onNavigateToRegister && isHumanCheckRequired(err)) {
+          holdGoogleSignUp(idToken);
+          onNavigateToRegister();
           return;
         }
         setGoogleError(describeGoogleFailure(err, online, t));
@@ -256,6 +266,7 @@ export default function Login({ onNavigateToRegister, onNavigateToForgotPassword
                 busy={isCompletingGoogle}
                 onStart={clearErrors}
                 onError={setGoogleError}
+                onHumanCheckRequired={onNavigateToRegister}
               />
             )}
           </div>

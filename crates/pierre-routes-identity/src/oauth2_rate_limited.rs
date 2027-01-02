@@ -149,13 +149,10 @@ pub(crate) async fn sign_in_page_admission(
         return Ok(attempt);
     };
     warn!(retry_after, "Hosted sign-in refused: too many attempts");
-    let mut response = render(&OAuth2Error::too_many_requests(
-        "Too many sign-in attempts. Wait, then try again.",
-    ));
-    response
-        .headers_mut()
-        .insert(RETRY_AFTER, HeaderValue::from(retry_after));
-    Err(Box::new(response))
+    let mut refusal =
+        OAuth2Error::too_many_requests("Too many sign-in attempts. Wait, then try again.");
+    refusal.retry_after = Some(retry_after);
+    Err(Box::new(with_wait(render(&refusal), refusal.retry_after)))
 }
 
 /// `response` with a refusal's `wait`, in seconds, as `Retry-After`.
@@ -171,4 +168,45 @@ pub(crate) fn with_wait(mut response: Response, wait: Option<u32>) -> Response {
             .insert(RETRY_AFTER, HeaderValue::from(secs));
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use pierre_auth::config::rate_limit::RateLimitConfig;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn the_page_of_a_refused_sign_in_is_told_the_wait_its_header_names() {
+        let config = RateLimitConfig {
+            password_login_account_rpm: 1,
+            rate_limit_window_secs: 3_600,
+            ..RateLimitConfig::default()
+        };
+        let limiter =
+            OAuth2RateLimiter::new(None, OAuth2RateLimiter::local_window_store(), &config);
+        let first = limiter
+            .begin_sign_in(None, "athlete@example.com", None)
+            .await
+            .unwrap();
+        assert_eq!(first.retry_after(), None, "the window admits one");
+
+        let mut told = None;
+        let refused = sign_in_page_admission(&limiter, None, "athlete@example.com", None, |e| {
+            told = e.retry_after;
+            e.http_status().into_response()
+        })
+        .await
+        .expect_err("the window is full");
+
+        assert!(
+            told.is_some_and(|wait| wait > 60),
+            "the page is told it lasts past a minute: {told:?}"
+        );
+        assert_eq!(
+            refused.headers().get(RETRY_AFTER),
+            told.map(HeaderValue::from).as_ref(),
+            "and the header says the same"
+        );
+    }
 }

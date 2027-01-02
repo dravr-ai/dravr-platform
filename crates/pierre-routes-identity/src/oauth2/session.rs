@@ -4,11 +4,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use pierre_auth::auth::Claims;
 use pierre_auth::dto::auth::LoginResponse;
+use pierre_auth::oauth2_server::models::OAuth2Error;
 use pierre_auth::security::cookies::{host_cookie_name, SameSitePolicy, SecureCookieConfig};
 use pierre_core::constants::timeouts;
 use pierre_core::errors::{AppError, AppResult};
+use pierre_middleware::refuse_ended_session;
+use tracing::error;
 
+use super::consent::ACCOUNT_UNAVAILABLE;
 use super::{OAuth2Context, OAuth2Routes};
 
 /// Name of the authorization server's own session cookie, before the
@@ -40,6 +45,22 @@ pub(super) enum SignInCookie {
 }
 
 impl OAuth2Routes {
+    /// Whether the session `claims` names still stands for `user_id`.
+    pub(super) async fn session_is_live(
+        context: &OAuth2Context,
+        claims: &Claims,
+        user_id: uuid::Uuid,
+    ) -> Result<bool, OAuth2Error> {
+        match refuse_ended_session(context.database.repositories(), claims, user_id).await {
+            Ok(()) => Ok(true),
+            Err(e) if e.is_server_fault() => {
+                error!(user_id = %user_id, error = %e, "Could not read whether an OAuth authorization's session ended");
+                Err(OAuth2Error::server_error(ACCOUNT_UNAVAILABLE))
+            }
+            Err(_) => Ok(false),
+        }
+    }
+
     /// Whether this deployment's cookies are `Secure`: its issuer is HTTPS.
     pub(super) fn cookies_secure(context: &OAuth2Context) -> bool {
         context.config.issuer_url.starts_with("https://")

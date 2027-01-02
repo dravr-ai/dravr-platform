@@ -51,6 +51,52 @@ test.describe('Address-confirmation link', () => {
     await waitForLoginScreen(page, 10000);
   });
 
+  test('from another browser, sets a new password with the code the answer carries', async ({ page }) => {
+    await setupBasicMocks(page);
+    await page.route('**/api/auth/verify-email', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ status: 'verified', reset_token: 'Code1234.Secret5678' }),
+      }),
+    );
+    let sent: Record<string, unknown> | null = null;
+    await page.route('**/api/auth/complete-reset', async (route) => {
+      sent = route.request().postDataJSON() as Record<string, unknown>;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: 'ok' }) });
+    });
+
+    await page.goto(`/verify-email#token=${TOKEN}`);
+    await page.getByRole('button', { name: 'Confirm my address' }).click();
+    await expect(page.getByText(/the first password no longer works/)).toBeVisible();
+    await page.locator('#newPassword').fill('a-new-password-1');
+    await page.locator('#confirmPassword').fill('a-new-password-1');
+    await page.getByRole('button', { name: 'Reset password' }).click();
+
+    await expect(page.getByRole('status')).toBeVisible();
+    await expect(page.getByText(/the first password no longer works/)).toHaveCount(0);
+    expect(sent).toEqual({ reset_token: 'Code1234.Secret5678', new_password: 'a-new-password-1' });
+    await expect(page.getByRole('button', { name: 'Continue to sign in' })).toBeVisible();
+  });
+
+  test('from another browser, a waiting account reads both why its password ended and that an admin approves it', async ({ page }) => {
+    await setupBasicMocks(page);
+    await page.route('**/api/auth/verify-email', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ status: 'verified_pending', reset_token: 'Code1234.Secret5678' }),
+      }),
+    );
+
+    await page.goto(`/verify-email#token=${TOKEN}`);
+    await page.getByRole('button', { name: 'Confirm my address' }).click();
+
+    await expect(page.getByText(/the first password no longer works/)).toBeVisible();
+    await expect(page.getByText(/administrator still needs to approve/)).toBeVisible();
+    await expect(page.locator('#newPassword')).toBeVisible();
+  });
+
   test('an expired link re-sends from its own token without asking for the address', async ({ page }) => {
     await setupBasicMocks(page);
     await page.route('**/api/auth/verify-email', (route) =>

@@ -9,7 +9,7 @@ use pierre_core::models::messaging::{
     channel_label, ChannelType, IncomingMessage, MessageContent, OutgoingMessage, MAX_OTP_ATTEMPTS,
     OTP_TTL_MINUTES,
 };
-use pierre_core::models::{normalize_email, TenantId, User};
+use pierre_core::models::{normalize_email, TenantId, User, FEDERATED_ONLY_PASSWORD_HASH};
 use pierre_database::backends::{
     CreateChannelLinkParams, CreateLinkStateParams, MessagingRepository, TenantRepository,
     UserRepository,
@@ -22,7 +22,7 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use super::addressing::reply_recipient;
-use super::linking::{self, AWAITING_LINK_CONFIRM};
+use super::linking::{self, LinkLanded, AWAITING_LINK_CONFIRM};
 use super::prelink::prelink_locale;
 use crate::mcp::resources::ServerContext;
 use crate::routes::messaging::linking::generate_link_code;
@@ -561,62 +561,45 @@ async fn handle_otp_mismatch(
 
 /// Create a permanent channel link for a verified user
 ///
-/// Looks up the user, resolves their tenant, and creates the DB link record.
+/// Looks up the user, records the inbox proof the code gave, and creates the
+/// DB link record.
+///
+/// The code was mailed to the address and typed back, which proves it as the
+/// confirmation link does, and by the same rule: credentials set by whoever
+/// registered an unproven address end, chat links included, so the proof
+/// comes before the sender's own link. A proof that cannot be recorded links
+/// nothing, and the sender tries again. Returned with the user is whether
+/// the proof ended a password, for the reply to say so: an account opened in
+/// the chat, or by Google or Apple, had none to end.
 async fn create_verified_channel_link(
     params: &OtpFlowStep<'_>,
-) -> Result<User, Box<OutgoingMessage>> {
-    let db_user: &dyn UserRepository = params.resources.common.repos.users.as_ref();
-    let db_msg: &dyn MessagingRepository = params.resources.common.repos.messaging.as_ref();
-
-    let Ok(Some(user)) = db_user.get_by_email(params.email).await else {
-        return Err(Box::new(otp_reply(
-            params.channel_type,
-            params.sender_id,
-            params
-                .resources
-                .mcp
-                .messaging_strings_registry
-                .get(KEY_LINK_VERIFICATION_ERROR, params.locale),
-        )));
+) -> Result<(User, LinkLanded), Box<OutgoingMessage>> {
+    let repos = &params.resources.common.repos;
+    let Ok(Some(user)) = repos.users.get_by_email(params.email).await else {
+        return Err(otp_refusal(params, KEY_LINK_VERIFICATION_ERROR));
     };
 
-    // Use the bot's tenant for the channel link — the webhook handler resolves
-    // tenant from the channel config signature, and get_channel_link queries by
-    // that same tenant_id. Using the user's tenant would cause a lookup miss.
-    let link_id = Uuid::new_v4().to_string();
-    let user_id_str = user.id.to_string();
-    let link_params = CreateChannelLinkParams {
-        id: &link_id,
-        tenant_id: params.tenant_id,
-        user_id: &user_id_str,
-        channel_type: params.channel,
-        channel_user_id: params.sender_id,
-        display_name: user.display_name.as_deref(),
+    let proof = params
+        .resources
+        .account_service()
+        .prove_address(user.id, None)
+        .await
+        .map_err(|e| {
+            error!(error = %e, user_id = %user.id, "Address not recorded as proven after OTP; nothing linked");
+            otp_refusal(params, KEY_LINK_VERIFICATION_ERROR)
+        })?;
+    let had_password = user.password_hash != FEDERATED_ONLY_PASSWORD_HASH;
+    let landed = if proof.password_discarded && had_password {
+        LinkLanded::PasswordDiscarded
+    } else {
+        LinkLanded::PasswordKept
     };
 
-    if let Err(e) = db_msg.create_channel_link(&link_params).await {
-        // An identity already linked to another account is the sender's
-        // situation, and its error names the sender's phone number, so only
-        // the insert failing is logged with its detail.
-        if e.is_server_fault() {
-            error!(error = %e, "Failed to create channel link during OTP verification");
-        } else {
-            warn!(channel = %params.channel, "OTP verification refused: the channel identity is already linked");
-        }
-        return Err(Box::new(otp_reply(
-            params.channel_type,
-            params.sender_id,
-            params
-                .resources
-                .mcp
-                .messaging_strings_registry
-                .get(KEY_LINK_IDENTITY_COLLISION, params.locale),
-        )));
-    }
+    link_sender(params, &user).await?;
 
     // Mark the OTP link state as used
     invalidate_otp_flows(
-        db_msg,
+        repos.messaging.as_ref(),
         params.tenant_id,
         params.channel,
         params.sender_id,
@@ -624,44 +607,56 @@ async fn create_verified_channel_link(
     )
     .await;
 
-    stamp_verified_after_otp(params.resources, user.id).await;
-
-    Ok(user)
+    Ok((user, landed))
 }
 
-/// Record the inbox proof the OTP already gave us, then re-run the approval
-/// decision.
-///
-/// The code was mailed to this address and typed back, which is the same proof
-/// the confirmation link provides — so record it rather than asking the user to
-/// prove the same inbox twice. Idempotent: a user who already confirmed keeps
-/// their original timestamp, and whether it promotes them is the same decision
-/// every other surface uses, since in-chat signup gets no special path.
-///
-/// Best-effort on both writes. The link exists and the user is already talking
-/// to us; failing the turn over bookkeeping would be the wrong trade.
-async fn stamp_verified_after_otp(resources: &ServerContext, user_id: Uuid) {
-    let first_proof = match resources
+/// The reply that ends a linking step with the string at `key`.
+fn otp_refusal(params: &OtpFlowStep<'_>, key: &str) -> Box<OutgoingMessage> {
+    Box::new(otp_reply(
+        params.channel_type,
+        params.sender_id,
+        params
+            .resources
+            .mcp
+            .messaging_strings_registry
+            .get(key, params.locale),
+    ))
+}
+
+/// Link the sender's channel identity to `user`.
+async fn link_sender(params: &OtpFlowStep<'_>, user: &User) -> Result<(), Box<OutgoingMessage>> {
+    // Use the bot's tenant for the channel link — the webhook handler resolves
+    // tenant from the channel config signature, and get_channel_link queries by
+    // that same tenant_id. Using the user's tenant would cause a lookup miss.
+    let link_id = Uuid::new_v4().to_string();
+    let user_id = user.id.to_string();
+    let link = CreateChannelLinkParams {
+        id: &link_id,
+        tenant_id: params.tenant_id,
+        user_id: &user_id,
+        channel_type: params.channel,
+        channel_user_id: params.sender_id,
+        display_name: user.display_name.as_deref(),
+    };
+    let Err(e) = params
+        .resources
         .common
         .repos
-        .email_verification
-        .mark_verified(user_id)
+        .messaging
+        .create_channel_link(&link)
         .await
-    {
-        Ok(first_proof) => first_proof,
-        Err(e) => {
-            warn!(error = %e, user_id = %user_id, "failed to stamp email verified after OTP");
-            false
-        }
+    else {
+        return Ok(());
     };
-
-    if let Err(e) = resources
-        .account_service()
-        .apply_approval_after_verification(user_id, first_proof)
-        .await
-    {
-        warn!(error = %e, user_id = %user_id, "approval decision failed after OTP verification");
+    // An identity already linked to another account is the sender's
+    // situation, and its error names the sender's phone number, so only
+    // the insert failing is logged with its detail.
+    if e.is_server_fault() {
+        error!(error = %e, "Failed to create channel link during OTP verification");
+    } else {
+        warn!(channel = %params.channel, "OTP verification refused: the channel identity is already linked");
     }
+    Err(otp_refusal(params, KEY_LINK_IDENTITY_COLLISION))
 }
 
 /// Handle the OTP verification step of the linking flow
@@ -710,8 +705,8 @@ async fn handle_otp_verification_step(params: &OtpFlowStep<'_>, text: &str) -> O
     }
 
     // OTP matches — look up user and create permanent link
-    let user = match create_verified_channel_link(params).await {
-        Ok(u) => u,
+    let (user, landed) = match create_verified_channel_link(params).await {
+        Ok(linked) => linked,
         Err(reply) => return *reply,
     };
 
@@ -732,13 +727,15 @@ async fn handle_otp_verification_step(params: &OtpFlowStep<'_>, text: &str) -> O
     // Run the unified channel-auth path so the post-OTP reply matches what
     // the next inbound message will produce. Pending / Suspended users see
     // the translated denial copy at link time; everyone else sees the
-    // localized link-success template.
+    // localized link-success template, which says so when the code ended the
+    // password chosen at sign-up.
     let body = linking::link_time_reply(
         params.resources,
         params.tenant_id,
         params.channel,
         params.sender_id,
         Some(user.id),
+        landed,
     )
     .await;
     otp_reply(params.channel_type, params.sender_id, body)
@@ -983,24 +980,34 @@ async fn create_chat_originated_user(
             e
         })?;
 
-    // Best-effort: the account exists either way, and one left on the default
-    // locale still works; it only reads the default until its owner says
-    // otherwise.
-    let recorded = match Uuid::parse_str(&account.user_id) {
-        Ok(user_id) => {
-            resources
-                .common
-                .repos
-                .users
-                .update_locale(user_id, locale)
-                .await
-        }
-        Err(e) => Err(AppError::internal(format!("new account id: {e}"))),
-    };
-    if let Err(e) = recorded {
-        warn!(error = %e, user_id = %account.user_id, "could not record the in-chat sign-up's language on the new account");
+    // Best-effort: the account exists either way. One left on the default
+    // locale reads the default until its owner says otherwise, and one left
+    // with the random secret is told at the link that its password ended.
+    if let Err(e) = record_chat_origin(resources, &account.user_id, locale).await {
+        warn!(error = %e, user_id = %account.user_id, "could not record the in-chat sign-up's language and missing password on the new account");
     }
     Ok(account)
+}
+
+/// Record on the account just opened in a chat the language it was opened in,
+/// and that it has no password.
+async fn record_chat_origin(
+    resources: &ServerContext,
+    user_id: &str,
+    locale: &str,
+) -> Result<(), AppError> {
+    let user_id =
+        Uuid::parse_str(user_id).map_err(|e| AppError::internal(format!("new account id: {e}")))?;
+    resources
+        .common
+        .repos
+        .users
+        .update_locale(user_id, locale)
+        .await?;
+    resources
+        .account_service()
+        .record_no_password(user_id)
+        .await
 }
 
 /// Invalidate the sender's OTP link states, logging a failure.

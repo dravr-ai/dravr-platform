@@ -45,12 +45,15 @@ mod impersonation;
 mod legal;
 /// One credential's outcome, and how it becomes the request's answer.
 mod outcome;
+/// The instant an account's earlier sessions ended
+mod session_cutoff;
 
 pub use agent_write::AgentWriteAdmission;
 use dpop_binding::{jwt_credential, Presented};
 pub use legal::ScopedDoor;
 pub use outcome::AuthRefusal;
 use outcome::{settle, Admitted, Checked, Refused};
+pub use session_cutoff::refuse_ended_session;
 
 /// What a request path does with the scopes of the credential it accepts.
 ///
@@ -901,6 +904,9 @@ impl McpAuthMiddleware {
         // A session by the client the token names, then by its grant: a token
         // an application holds is its delegation however wide the grant.
         policy_admits(&claims, user_id, &scopes, policy)?;
+        if claims.is_session() {
+            refuse_ended_session(&self.repos, &claims, user_id).await?;
+        }
 
         // Extract active_tenant_id from JWT claims (multi-tenant user tenant selection)
         let active_tenant_id = claims.active_tenant_id.as_deref().and_then(|tid| {

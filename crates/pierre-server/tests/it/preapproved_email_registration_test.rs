@@ -1,14 +1,15 @@
 // ABOUTME: E2e coverage for the per-email pre-approval allow-list (pierre-cli user allow)
-// ABOUTME: Register lands Active with admin attribution; disallow and pending-login paths covered
+// ABOUTME: A proven address lands Active with admin attribution; disallow and pending-login paths covered
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
 //! The per-email allow-list closes half of registre#43: an admin records an
 //! allow for an address *before* the person has an account (`pierre-cli user
-//! allow --email X`), and the registration approval decision consumes it —
-//! the account lands `Active` with `approved_by` attributed to the admin,
-//! skipping the pending queue.
+//! allow --email X`), and the registration approval decision consumes it:
+//! the account waits for its holder to prove the address and then lands
+//! `Active` with `approved_by` attributed to the admin, skipping the pending
+//! queue.
 //!
 //! These tests drive the real `/api/auth/register` handler and the apps'
 //! sign-in (hosted login page, code redeemed at `/oauth/token`) over one
@@ -28,6 +29,7 @@ use pierre_test_support::account::delete_account;
 use helpers::axum_test::AxumTestRequest;
 use helpers::first_party_sign_in::SignIn;
 use helpers::notify_capture::{capture_notify, named, only};
+use helpers::sign_up::account_at;
 use pierre_auth::dto::auth::LoginRequest;
 use pierre_config::environment::{
     AppBehaviorConfig, BackupConfig, DatabaseConfig, DatabaseUrl, Environment, SecurityConfig,
@@ -117,7 +119,26 @@ async fn setup() -> anyhow::Result<Arc<ServerContext>> {
 async fn register_admin(resources: &Arc<ServerContext>, email: &str) -> Uuid {
     let (status, body) = register(resources, email, "adminPassword123").await;
     assert_eq!(status, 201, "admin registration must succeed: {body}");
-    Uuid::parse_str(body["user_id"].as_str().expect("user_id")).expect("user_id must be a UUID")
+    account_at(resources, email).await.id
+}
+
+/// Prove the account's address as the confirmation link does, answering the
+/// status it then holds.
+async fn prove_address(resources: &ServerContext, email: &str) -> UserStatus {
+    let account = account_at(resources, email).await;
+    let first_proof = resources
+        .common
+        .repos
+        .email_verification
+        .mark_verified(account.id)
+        .await
+        .expect("the proof is recorded");
+    resources
+        .auth_routes_context()
+        .account_service()
+        .apply_approval_after_verification(account.id, first_proof)
+        .await
+        .expect("the approval rules are applied")
 }
 
 /// POST the real registration handler and return `(status, body)`.
@@ -138,7 +159,7 @@ async fn register(resources: &Arc<ServerContext>, email: &str, password: &str) -
 }
 
 #[tokio::test]
-async fn preapproved_email_registers_active_with_attribution() {
+async fn a_preapproved_email_activates_with_attribution_once_it_is_proven() {
     let resources = setup().await.expect("server context setup failed");
     let admin = register_admin(&resources, "allow-admin-1@example.com").await;
     let email = "alpha-cohort-1@example.com";
@@ -157,13 +178,23 @@ async fn preapproved_email_registers_active_with_attribution() {
     drop(guard);
     assert_eq!(status, 201, "registration must succeed: {body}");
     assert_eq!(
-        body["user_status"].as_str(),
-        Some("active"),
-        "a pre-approved email must land active, got: {body}"
+        (body["user_status"].as_str(), body["activation"].as_str()),
+        (Some("pending"), Some("confirm_email")),
+        "an allow names an address, so its holder proves it first: {body}"
     );
     assert!(
         named(&events, "user.pending_approval").is_empty(),
-        "an account that lands active waits on no admin"
+        "an account that only waits on its address waits on no admin"
+    );
+    assert_eq!(
+        account_at(&resources, email).await.approved_by,
+        None,
+        "nobody approved it yet"
+    );
+    assert_eq!(
+        prove_address(&resources, email).await,
+        UserStatus::Active,
+        "the proven address is the one the admin allowed"
     );
 
     let user = resources
@@ -186,7 +217,7 @@ async fn preapproved_email_registers_active_with_attribution() {
 }
 
 #[tokio::test]
-async fn an_allow_outliving_its_admin_still_registers_active_unattributed() {
+async fn an_allow_outliving_its_admin_still_activates_unattributed() {
     let resources = setup().await.expect("server context setup failed");
     let repos = &resources.common.repos;
     let admin = register_admin(&resources, "departed-allow-admin@example.com").await;
@@ -206,7 +237,11 @@ async fn an_allow_outliving_its_admin_still_registers_active_unattributed() {
         status, 201,
         "the allow must still let the address in: {body}"
     );
-    assert_eq!(body["user_status"].as_str(), Some("active"), "{body}");
+    assert_eq!(
+        prove_address(&resources, email).await,
+        UserStatus::Active,
+        "the allow stands without its admin"
+    );
     let user = repos
         .users
         .get_by_email(email)
@@ -239,14 +274,14 @@ async fn unlisted_email_registers_pending() {
 
     // The admins hear about it (carnet#1056): one ping naming the account
     // and the personal workspace it was given.
-    let user_id = body["user_id"].as_str().expect("user_id");
+    let user_id = account_at(&resources, "stranger@example.com").await.id;
     let ping = only(&events, "user.pending_approval");
-    assert_eq!(ping.field("user_id"), user_id);
+    assert_eq!(ping.field("user_id"), user_id.to_string());
     let tenants = resources
         .common
         .repos
         .tenants
-        .list_for_user(Uuid::parse_str(user_id).expect("user_id must be a UUID"))
+        .list_for_user(user_id)
         .await
         .expect("tenants of the new account");
     assert_eq!(ping.field("tenant_id"), tenants[0].id.to_string());
@@ -293,9 +328,9 @@ async fn allow_is_case_insensitive() {
         register(&resources, "cohort.runner@example.com", "securePassword123").await;
     assert_eq!(status, 201, "registration must succeed: {body}");
     assert_eq!(
-        body["user_status"].as_str(),
-        Some("active"),
-        "case must not defeat the allow-list, got: {body}"
+        prove_address(&resources, "cohort.runner@example.com").await,
+        UserStatus::Active,
+        "case must not defeat the allow-list"
     );
 }
 
@@ -391,6 +426,20 @@ async fn pending_user_promoted_on_next_login_with_attribution() {
         .await
         .expect("recording the allow must succeed");
 
+    // A login before the address is proven changes nothing.
+    let early = SignIn::new(email, password).run(&resources).await.token();
+    let early: Value = early.json();
+    assert_eq!(
+        early["user"]["user_status"].as_str(),
+        Some("pending"),
+        "an allow lets in the address's holder, who has not shown up yet"
+    );
+    repos
+        .email_verification
+        .mark_verified(account_at(&resources, email).await.id)
+        .await
+        .expect("the proof is recorded");
+
     // Next login retroactively promotes the pending account.
     let login_resp = SignIn::new(email, password).run(&resources).await.token();
     assert_eq!(
@@ -445,6 +494,11 @@ async fn a_pending_admin_stays_pending_on_login_whatever_allows_its_address() {
     account.role = UserRole::Admin;
     repos.users.update(&account).await.unwrap();
     repos
+        .email_verification
+        .mark_verified(account.id)
+        .await
+        .expect("the proof is recorded");
+    repos
         .pre_approved_emails
         .allow(email, Some(allowed_by), None)
         .await
@@ -480,7 +534,7 @@ async fn a_pending_admin_stays_pending_on_login_whatever_allows_its_address() {
 
 /// The allow-list matches an address, not a spelling of it: a registration
 /// differing from the allow only in casing and surrounding whitespace is the
-/// allowed person, and lands active.
+/// allowed person, and activates once proven.
 #[tokio::test]
 async fn a_registration_in_another_casing_matches_the_allow() {
     let resources = setup().await.expect("server context setup failed");
@@ -498,9 +552,9 @@ async fn a_registration_in_another_casing_matches_the_allow() {
         register(&resources, "  Cohort.Two@EXAMPLE.com ", "securePassword123").await;
     assert_eq!(status, 201, "registration must succeed: {body}");
     assert_eq!(
-        body["user_status"].as_str(),
-        Some("active"),
-        "casing and whitespace must not defeat the allow, got: {body}"
+        prove_address(&resources, "cohort.two@example.com").await,
+        UserStatus::Active,
+        "casing and whitespace must not defeat the allow"
     );
     let user = resources
         .common
@@ -585,6 +639,11 @@ async fn a_login_never_reactivates_an_account_suspended_while_it_was_answered() 
     let repos = &resources.common.repos;
     let (email, password) = ("suspended-mid-login@example.com", "securePassword123");
     let user = pending_account(&resources, email, password).await;
+    repos
+        .email_verification
+        .mark_verified(user.id)
+        .await
+        .expect("the proof is recorded");
     repos
         .pre_approved_emails
         .allow(email, None, None)

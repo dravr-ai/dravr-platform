@@ -136,7 +136,14 @@ impl OAuth2Routes {
         let redirect_uri = request.redirect_uri.clone();
 
         // The consent decision must belong to the authenticated user.
-        let (user_id, tenant_id) = Self::extract_authenticated_user(&headers, &context).await;
+        let (user_id, tenant_id) = match Self::extract_authenticated_user(&headers, &context).await
+        {
+            Ok(session) => session,
+            Err(error) => {
+                let text = ConsentText::for_browser(&context.strings, &headers);
+                return Self::render_oauth_error_response(&error, &text);
+            }
+        };
         let Some(user_id) = user_id else {
             // Session lapsed between render and submit — restart through login.
             return Redirect::to(&Self::build_login_url_with_oauth_params(&request))
@@ -595,15 +602,15 @@ impl OAuth2Routes {
         context: &'a OAuth2Context,
         headers: &HeaderMap,
     ) -> ConsentText<'a> {
-        let stored = match Self::extract_authenticated_user(headers, context).await.0 {
-            Some(user_id) => context
+        let stored = match Self::extract_authenticated_user(headers, context).await {
+            Ok((Some(user_id), _)) => context
                 .users
                 .get_global(user_id)
                 .await
                 .ok()
                 .flatten()
                 .map(|user| user.locale),
-            None => None,
+            _ => None,
         };
         ConsentText::for_reader(&context.strings, stored.as_deref(), headers)
     }

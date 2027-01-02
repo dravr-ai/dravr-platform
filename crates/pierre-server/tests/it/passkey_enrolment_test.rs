@@ -52,21 +52,21 @@ const WEB_APP: &str = "http://localhost:3000";
 
 /// One email the stand-in Resend received.
 #[derive(Clone, Debug)]
-struct SentEmail {
-    to: Vec<String>,
-    html: String,
+pub(crate) struct SentEmail {
+    pub(crate) to: Vec<String>,
+    pub(crate) html: String,
 }
 
 /// A loopback stand-in for Resend's API: records each email and answers as
 /// Resend does.
 #[derive(Clone)]
-struct Mailbox {
-    origin: String,
+pub(crate) struct Mailbox {
+    pub(crate) origin: String,
     sent: Arc<Mutex<Vec<SentEmail>>>,
 }
 
 impl Mailbox {
-    async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let app = Router::new()
             .fallback(receive)
@@ -79,7 +79,7 @@ impl Mailbox {
         Self { origin, sent }
     }
 
-    fn sent(&self) -> Vec<SentEmail> {
+    pub(crate) fn sent(&self) -> Vec<SentEmail> {
         self.sent.lock().unwrap().clone()
     }
 

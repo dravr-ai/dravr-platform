@@ -33,6 +33,7 @@ use pierre_mcp_server::mcp::resources::{ServerContext, ServerContextOptions};
 use pierre_routes_auth::{AuthService, LoginRequest, OAuthService, RegisterRequest};
 use pierre_services::oauth_flow::AuthUrlOptions;
 use pierre_services::provider_revocation::DisconnectReason;
+use pierre_services::signup_policy::{set_signup_policy, SignupPolicyUpdate};
 use secrecy::{ExposeSecret, SecretString};
 use serial_test::serial;
 use std::sync::Arc;
@@ -1579,7 +1580,17 @@ async fn test_email_validation_comprehensive() -> Result<()> {
 #[tokio::test]
 async fn test_password_validation_comprehensive() -> Result<()> {
     common::init_server_config();
-    let auth_routes = create_test_auth_routes().await?;
+    let (auth_routes, database) = create_test_auth_routes_with_database().await?;
+    // One sign-up per password, more than an hour admits by default.
+    set_signup_policy(
+        &database,
+        SignupPolicyUpdate {
+            hourly_limit: Some(0),
+            ..Default::default()
+        },
+        true,
+    )
+    .await?;
 
     // Test invalid passwords (too short)
     let invalid_passwords = [

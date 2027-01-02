@@ -36,6 +36,14 @@ describe('auth domain — signup attribution', () => {
     });
   });
 
+  it('posts the bot-check token beside the Firebase id_token when the form holds one', async () => {
+    const { post, api } = stubAuthApi();
+
+    await api.loginWithFirebase({ idToken: 'firebase-id', turnstileToken: 'tok-1' });
+
+    expect(post.mock.calls[0][1]).toStrictEqual({ id_token: 'firebase-id', turnstile_token: 'tok-1' });
+  });
+
   it('posts only the id_token when there is no campaign', async () => {
     const { post, api } = stubAuthApi();
 

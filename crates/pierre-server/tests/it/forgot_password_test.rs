@@ -17,8 +17,13 @@
 use crate::common;
 use crate::helpers;
 
+use axum::extract::connect_info::MockConnectInfo;
+use dravr_tronc::dates::{Elapsed, Timestamp};
 use helpers::axum_test::AxumTestRequest;
 use helpers::first_party_sign_in::SignIn;
+use helpers::sign_up::settle;
+use pierre_config::constants::oauth_rate_limiting::SIGN_UP_RPM;
+use pierre_config::constants::password_reset::MAX_CODES_PER_HOUR;
 use pierre_config::environment::{
     AppBehaviorConfig, BackupConfig, DatabaseConfig, DatabaseUrl, Environment, SecurityConfig,
     SecurityHeadersConfig, ServerConfig,
@@ -27,6 +32,7 @@ use pierre_mcp_server::mcp::resources::{ServerContext, ServerContextOptions};
 use pierre_routes_auth::AuthRoutes;
 use pierre_services::link_token::generate_link_token;
 use serde_json::json;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::sleep;
@@ -190,14 +196,25 @@ async fn test_forgot_password_invalid_email_format_returns_400() {
 #[tokio::test]
 async fn test_forgot_password_rate_limiting() {
     let setup = ForgotPasswordTestSetup::new().await.expect("Setup failed");
-    let (_user_id, email) = setup
+    let (user_id, email) = setup
         .create_user_with_email("ratelimit@example.com")
         .await
         .expect("Failed to create user");
     let routes = setup.routes();
 
-    // Send 3 requests (should all succeed)
-    for i in 0..3 {
+    let issued = || async {
+        settle(&setup.resources).await;
+        setup
+            .resources
+            .common
+            .repos
+            .password_reset
+            .count_recent_tokens(user_id, Timestamp::now() - Elapsed::hours(1))
+            .await
+            .expect("the codes are counted")
+    };
+
+    for i in 0..MAX_CODES_PER_HOUR {
         let response = AxumTestRequest::post("/api/auth/forgot-password")
             .json(&json!({ "email": email }))
             .send(routes.clone())
@@ -205,8 +222,9 @@ async fn test_forgot_password_rate_limiting() {
 
         assert_eq!(response.status(), 200, "Request {} should succeed", i + 1);
     }
+    assert_eq!(issued().await, MAX_CODES_PER_HOUR, "one code per request");
 
-    // 4th request should still return 200 (anti-enumeration) but skip silently
+    // One more still returns 200 (anti-enumeration) but issues nothing
     let response = AxumTestRequest::post("/api/auth/forgot-password")
         .json(&json!({ "email": email }))
         .send(routes)
@@ -215,8 +233,48 @@ async fn test_forgot_password_rate_limiting() {
     assert_eq!(
         response.status(),
         200,
-        "4th request should still return 200 (rate limit is silent)"
+        "a request past the account's cap should still return 200 (rate limit is silent)"
     );
+    assert_eq!(
+        issued().await,
+        MAX_CODES_PER_HOUR,
+        "the capped request issued no code"
+    );
+}
+
+/// The client address's own window refuses whichever address it asks about,
+/// so the refusal says nothing about an account either.
+#[tokio::test]
+async fn one_client_gets_a_window_of_reset_requests() {
+    let setup = ForgotPasswordTestSetup::new().await.expect("Setup failed");
+    let (_, email) = setup
+        .create_user_with_email("window@example.com")
+        .await
+        .expect("Failed to create user");
+    let from = |last: u8| {
+        setup.routes().layer(MockConnectInfo(SocketAddr::from((
+            [198, 51, 100, last],
+            40_000,
+        ))))
+    };
+    for n in 0..SIGN_UP_RPM {
+        let response = AxumTestRequest::post("/api/auth/forgot-password")
+            .json(&json!({ "email": format!("nobody-{n}@example.com") }))
+            .send(from(1))
+            .await;
+        assert_eq!(response.status(), 200, "request {n} is within the window");
+    }
+    for (asked, peer, expected) in [
+        (email.as_str(), 1, 429),
+        ("nobody@example.com", 1, 429),
+        (email.as_str(), 2, 200),
+    ] {
+        let response = AxumTestRequest::post("/api/auth/forgot-password")
+            .json(&json!({ "email": asked }))
+            .send(from(peer))
+            .await;
+        assert_eq!(response.status(), expected, "{asked} from peer {peer}");
+    }
 }
 
 #[tokio::test]

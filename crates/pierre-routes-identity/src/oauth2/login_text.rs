@@ -7,6 +7,7 @@
 use axum::http::{header, HeaderMap, StatusCode};
 use pierre_auth::oauth2_server::first_party::is_first_party;
 use pierre_auth::oauth2_server::models::OAuth2Error;
+use pierre_auth::oauth2_server::rate_limiting::{outlasts_a_minute, KEY_TOO_MANY_ATTEMPTS_TODAY};
 use pierre_contremaitre::consent_strings::{KEY_CONSENT_PRIVACY_POLICY, KEY_CONSENT_TERMS};
 use pierre_contremaitre::hosted_strings::KEY_HOSTED_COMMON_SIGN_IN_UNAVAILABLE;
 use pierre_contremaitre::MessagingStringsRegistry;
@@ -36,7 +37,7 @@ const KEY_INVALID_CREDENTIALS: &str = "auth.invalidCredentials";
 const KEY_BACK: &str = "auth.backToSignIn";
 /// A suspended account, once its password verified
 const KEY_SUSPENDED: &str = "shell.accountSuspendedBody";
-/// A full window of refused passwords (carnet#804)
+/// A full window of refused passwords that a minute empties (carnet#804)
 const KEY_TOO_MANY: &str = "accountDeletion.tooManyAttempts";
 
 /// The login form's text in one locale, owned so the page renders off the
@@ -171,10 +172,15 @@ impl<'a> LoginText<'a> {
     }
 
     /// What a refusal the form met before any password was checked says:
-    /// a full window of refused passwords, or a limiter that could not tell.
+    /// a full window of refused passwords (carnet#804), worded for how long
+    /// it lasts, or a limiter that could not tell.
     pub(super) fn refusal(&self, error: &OAuth2Error) -> String {
         if error.http_status() == StatusCode::TOO_MANY_REQUESTS {
-            self.get(KEY_TOO_MANY)
+            self.get(if error.retry_after.is_some_and(outlasts_a_minute) {
+                KEY_TOO_MANY_ATTEMPTS_TODAY
+            } else {
+                KEY_TOO_MANY
+            })
         } else {
             self.unavailable()
         }
@@ -213,6 +219,7 @@ mod tests {
                 KEY_BACK,
                 KEY_SUSPENDED,
                 KEY_TOO_MANY,
+                KEY_TOO_MANY_ATTEMPTS_TODAY,
                 KEY_HOSTED_COMMON_SIGN_IN_UNAVAILABLE,
             ] {
                 assert!(!registry.get(key, locale).is_empty(), "{key} in {locale}");
@@ -228,6 +235,28 @@ mod tests {
         assert_eq!(text_for(&registry, "de"), "Anmelden");
         // French, the default, for a language the product does not speak
         assert_eq!(text_for(&registry, "ja-JP"), "Se connecter");
+    }
+
+    #[test]
+    fn a_refusal_says_to_wait_a_minute_only_when_a_minute_is_enough() {
+        let registry = MessagingStringsRegistry::new();
+        let text = LoginText {
+            strings: &registry,
+            locale: "en",
+        };
+        let refused = |retry_after: Option<u32>| {
+            let mut error = OAuth2Error::too_many_requests("full");
+            error.retry_after = retry_after;
+            text.refusal(&error)
+        };
+        let a_minute = "Too many password attempts. Wait a minute, then try again.";
+        assert_eq!(refused(None), a_minute, "no wait named");
+        assert_eq!(refused(Some(60)), a_minute, "a minute is enough");
+        assert_eq!(
+            refused(Some(61)),
+            "Too many password attempts today. Try again later, or reset your password to sign in now.",
+            "a minute is not"
+        );
     }
 
     #[test]

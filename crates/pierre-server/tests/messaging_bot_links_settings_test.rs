@@ -116,11 +116,10 @@ mod bot_links_settings {
             .send(AuthRoutes::routes(resources.auth_routes_context()))
             .await;
         assert_eq!(resp.status(), 201, "registration must succeed");
-        let body: Value = resp.json();
-        let user_id = Uuid::parse_str(body["user_id"].as_str().unwrap()).unwrap();
 
         let users = &resources.common.repos.users;
         let mut user = users.get_by_email(email).await.unwrap().unwrap();
+        let user_id = user.id;
         if user.user_status != UserStatus::Active {
             user = users
                 .update_status(user_id, UserStatus::Active, Some(user_id))
@@ -128,6 +127,15 @@ mod bot_links_settings {
                 .unwrap()
                 .user;
         }
+        // Confirmed from the browser that registered, as the mailed link does:
+        // linking a chat by code later ends nothing of this account.
+        resources
+            .common
+            .repos
+            .email_verification
+            .mark_verified(user_id)
+            .await
+            .unwrap();
         let tenant = first_tenant(resources, user_id).await;
         let token = generate_test_token(resources, &user).await;
         (user_id, format!("Bearer {token}"), tenant)

@@ -38,6 +38,8 @@ use common::{create_test_server_resources, create_test_user_with_plan, generate_
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use helpers::axum_test::AxumTestRequest;
 use helpers::impersonation::{assert_refusal_audited, assert_support_refused, impersonation_of};
+use helpers::sign_up::with_bot_check;
+use pierre_auth::human_check::HumanCheckVerdict;
 use pierre_contremaitre::messaging_strings::{
     KEY_GROUP_COACH_JOINED_NOTICE, KEY_GROUP_COACH_SHARING_PENDING, KEY_GROUP_JOINED,
     KEY_GROUP_JOINED_AS_COACH, KEY_GROUP_JOIN_FULL, KEY_GROUP_JOIN_INVALID_CODE,
@@ -99,6 +101,7 @@ async fn register(resources: &ServerContext, email: &str, link_code: Option<&str
         "email": email,
         "password": PASSWORD,
         "legal_acceptance": current_box(),
+        "turnstile_token": "vouched",
     });
     if let Some(code) = link_code {
         body["group_invite_code"] = json!(code);
@@ -202,17 +205,24 @@ async fn confirm_email(resources: &ServerContext, user_id: Uuid) -> UserStatus {
 }
 
 /// Sign-up open to verified addresses: a proven address activates the
-/// account (the posture a group link's athlete signs up under).
-async fn open_to_verified_addresses(resources: &ServerContext) {
+/// account (the posture a group link's athlete signs up under), behind a bot
+/// check that vouches for everyone.
+async fn open_to_verified_addresses() -> Arc<ServerContext> {
+    let resources = with_bot_check(
+        &create_test_server_resources().await.unwrap(),
+        HumanCheckVerdict::Passed,
+    );
     set_signup_policy(
         &resources.agent.database,
         SignupPolicyUpdate {
             activate_on_verified_email: Some(true),
             ..SignupPolicyUpdate::default()
         },
+        true,
     )
     .await
     .unwrap();
+    resources
 }
 
 /// A roster-managing Professional owner of one group named [`GROUP_NAME`].
@@ -507,8 +517,7 @@ pub(crate) fn rendered(resources: &ServerContext, key: &str, args: &[&str]) -> S
 /// reply in it.
 #[tokio::test]
 async fn a_link_code_at_sign_up_joins_the_group_once_the_address_is_proven() {
-    let resources = create_test_server_resources().await.unwrap();
-    open_to_verified_addresses(&resources).await;
+    let resources = open_to_verified_addresses().await;
     let coach = Coach::new(&resources, 10).await;
     let invite = coach.invite(&resources, None).await;
 
@@ -637,8 +646,7 @@ async fn a_dead_link_code_never_refuses_the_sign_up_and_holds_nothing() {
 /// and leaves the hold in place, and the account joins once active.
 #[tokio::test]
 async fn a_pending_account_holds_a_link_after_signing_in_and_joins_once_active() {
-    let resources = create_test_server_resources().await.unwrap();
-    open_to_verified_addresses(&resources).await;
+    let resources = open_to_verified_addresses().await;
     let coach = Coach::new(&resources, 10).await;
     let invite = coach.invite(&resources, None).await;
     register(&resources, "signed-in@held-invite.test", None).await;

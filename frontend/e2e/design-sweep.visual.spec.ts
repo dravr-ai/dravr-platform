@@ -1044,8 +1044,11 @@ async function sweepPlatformSettings(page: Page, theme: (typeof THEMES)[number])
         data: {
           open: true,
           daily_limit: 50,
+          hourly_limit: 5,
           activate_on_verified_email: true,
+          activation_needs_human_check: true,
           counted: 3,
+          counted_last_hour: 1,
           counted_since: '2026-11-15T00:00:00Z',
           turnstile_configured: false,
           description: 'Sign-up guards',

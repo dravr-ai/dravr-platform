@@ -1150,6 +1150,7 @@ mod turn_step_coverage_test;
 mod turn_sweep_cloud_tasks_test;
 mod turn_tool_call_quota_test;
 mod unbound_thread_welcome_test;
+mod unproven_credentials_test;
 mod upload_activity_streams_test;
 mod usage_counters_test;
 mod usage_status_tier_test;

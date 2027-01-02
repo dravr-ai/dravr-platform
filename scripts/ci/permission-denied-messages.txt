@@ -82,7 +82,6 @@ crates/pierre-routes-agents/src/agents/user.rs:Only the agent's author can submi
 crates/pierre-routes-auth/src/account_deletion.rs:An account can only be deleted from a signed-in session
 crates/pierre-routes-auth/src/data_export.rs:Your personal data can only be reached from your own signed-in session
 crates/pierre-routes-auth/src/sciotte_caller.rs:This login link is for another provider; ask for a fresh link for this one
-crates/pierre-routes-auth/src/signup_guards.rs:We could not confirm you are not a bot. Complete the check again, then retry.
 crates/pierre-routes-auth/src/token_errors.rs:This account may not sign in to this app
 crates/pierre-routes-dashboard/src/lib.rs:Admin role required for usage analytics
 crates/pierre-routes-groups/src/delegated_connections.rs:Only a member decides what their coach may do
@@ -154,6 +153,7 @@ crates/pierre-services/src/coached_athlete.rs:{athlete} has stopped sharing thei
 crates/pierre-services/src/group_coach_claim.rs:Only the group's owner, with coach access, can become its coach
 crates/pierre-services/src/group_invite_hold.rs:This coach link is not for your account.
 crates/pierre-services/src/passkey_enrolment.rs:Removing an active passkey needs a confirmation with one of your passkeys
+crates/pierre-services/src/signup_guards.rs:We could not confirm you are not a bot. Complete the check again, then retry.
 crates/pierre-services/src/trains_setting.rs:Only a coach can say whether they also train
 crates/pierre-tool-runtime/src/context.rs:Admin privileges required for this operation
 crates/pierre-tool-runtime/src/context.rs:Tenant context required for this operation

@@ -7,17 +7,21 @@
 use std::net::IpAddr;
 
 use pierre_auth::dto::auth::RegisterRequest;
-use pierre_auth::oauth2_server::rate_limiting::{OAuth2RateLimiter, SignInAttempt};
+use pierre_auth::oauth2_server::rate_limiting::{
+    outlasts_a_minute, OAuth2RateLimiter, SignInAttempt, KEY_TOO_MANY_ATTEMPTS_TODAY,
+};
 use pierre_auth::password::verify_password_at_constant_cost;
+use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::constants::error_messages;
 use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::models::{
     AccountOrigin, LegalAcceptanceInput, LegalAcceptanceSource, LegalAcceptanceSurface, UserStatus,
 };
 use pierre_database::backends::UserRepository;
-use pierre_routes_auth::meter_sign_up;
 use pierre_services::legal_acceptance::record_legal_acceptance;
 use pierre_services::product_update_contacts::sync_reader_contact;
+use pierre_services::signup_domains::EMAIL_DOMAIN_REFUSED;
+use pierre_services::signup_guards::meter_sign_up;
 use pierre_services::signup_policy::{is_signup_paused, SIGNUP_PAUSED};
 use secrecy::SecretString;
 use tracing::{error, info, warn};
@@ -43,6 +47,10 @@ const LEGAL_VERSIONS_CHANGED: &str =
 
 /// What the link page says when the sign-in could not be checked at all.
 const SIGN_IN_FAULT: &str = "An error occurred. Please try again.";
+
+/// What the link page says to a sign-in past a window that opens again within
+/// a minute; a longer wait is told so by [`too_many_attempts`].
+const TOO_MANY_ATTEMPTS: &str = "Too many sign-in attempts. Wait, then try again.";
 
 /// Why [`verify_credentials`] refused a sign-in.
 enum CredentialRefusal {
@@ -92,7 +100,8 @@ async fn authenticate_user(
     client: Option<IpAddr>,
 ) -> Result<(Uuid, UserStatus), String> {
     let limiter = &resources.auth.oauth2_rate_limiter;
-    let attempt = admitted_sign_in(limiter, client, email).await?;
+    let strings = &resources.mcp.messaging_strings_registry;
+    let attempt = admitted_sign_in(limiter, strings, client, email).await?;
     let verified = verify_credentials(resources, email, password).await;
     if !matches!(verified, Err(CredentialRefusal::Invalid)) {
         limiter.refund_sign_in(attempt).await;
@@ -104,6 +113,7 @@ async fn authenticate_user(
 /// words the page shows when they refuse it before its password is checked.
 async fn admitted_sign_in(
     limiter: &OAuth2RateLimiter,
+    strings: &MessagingStringsRegistry,
     client: Option<IpAddr>,
     email: &str,
 ) -> Result<SignInAttempt, String> {
@@ -120,7 +130,16 @@ async fn admitted_sign_in(
         return Ok(attempt);
     };
     warn!(retry_after, "Link page sign-in refused: too many attempts");
-    Err("Too many sign-in attempts. Wait, then try again.".to_owned())
+    Err(too_many_attempts(strings, retry_after))
+}
+
+/// What the page says to a sign-in refused for `retry_after` seconds.
+fn too_many_attempts(strings: &MessagingStringsRegistry, retry_after: u32) -> String {
+    if outlasts_a_minute(retry_after) {
+        strings.get(KEY_TOO_MANY_ATTEMPTS_TODAY, LINK_PAGE_LOCALE)
+    } else {
+        TOO_MANY_ATTEMPTS.to_owned()
+    }
 }
 
 /// The account `email` and `password` sign in, or why they were refused.
@@ -295,6 +314,8 @@ fn registration_refusal(error: &AppError) -> String {
         "An account with this email already exists. Please log in instead.".to_owned()
     } else if message.ends_with(error_messages::INVALID_EMAIL_FORMAT) {
         "Please enter a valid email address.".to_owned()
+    } else if message.ends_with(EMAIL_DOMAIN_REFUSED) {
+        EMAIL_DOMAIN_REFUSED.to_owned()
     } else if message.ends_with(error_messages::PASSWORD_TOO_WEAK) {
         format!("{}.", error_messages::PASSWORD_TOO_WEAK)
     } else if is_signup_paused(error) {
@@ -305,5 +326,39 @@ fn registration_refusal(error: &AppError) -> String {
     } else {
         error!(error = %error, "Failed to register user during link auth");
         "An error occurred. Please try again.".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pierre_auth::config::rate_limit::RateLimitConfig;
+
+    use super::*;
+
+    /// What the page says to the second sign-in of a window that admits one
+    /// and lasts `window_secs`.
+    async fn said_past_a_window_of(window_secs: u64) -> String {
+        let config = RateLimitConfig {
+            password_login_account_rpm: 1,
+            rate_limit_window_secs: window_secs,
+            ..RateLimitConfig::default()
+        };
+        let limiter =
+            OAuth2RateLimiter::new(None, OAuth2RateLimiter::local_window_store(), &config);
+        let strings = MessagingStringsRegistry::new();
+        let first = admitted_sign_in(&limiter, &strings, None, "athlete@example.com").await;
+        assert!(first.is_ok(), "the window admits one");
+        admitted_sign_in(&limiter, &strings, None, "athlete@example.com")
+            .await
+            .expect_err("the window is full")
+    }
+
+    #[tokio::test]
+    async fn only_a_wait_past_a_minute_is_told_to_come_back_later() {
+        assert_eq!(said_past_a_window_of(60).await, TOO_MANY_ATTEMPTS);
+        assert_eq!(
+            said_past_a_window_of(3_600).await,
+            "Too many password attempts today. Try again later, or reset your password to sign in now."
+        );
     }
 }

@@ -587,6 +587,12 @@ async fn an_export_never_carries_a_credential() {
         exported["users"][0].get("password_hash").is_none(),
         "password_hash is a column of the row"
     );
+    for internal in ["password_browser_hash", "sessions_end_before"] {
+        assert!(
+            exported["users"][0].get(internal).is_none(),
+            "{internal} is a column of the row"
+        );
+    }
 }
 
 #[tokio::test]

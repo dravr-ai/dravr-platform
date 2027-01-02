@@ -44,6 +44,7 @@ use crate::legal_acceptance_test::current_box;
 
 use helpers::axum_test::AxumTestRequest;
 use helpers::first_party_sign_in::SignIn;
+use helpers::sign_up::account_at;
 use pierre_config::environment::{
     AppBehaviorConfig, BackupConfig, DatabaseConfig, DatabaseUrl, Environment, SecurityConfig,
     SecurityHeadersConfig, ServerConfig,
@@ -150,16 +151,12 @@ async fn register_pending_then_approve_then_login_then_onboarding() {
         "public registration must succeed with 201 Created"
     );
     let register_body: Value = register_resp.json();
-    let user_id = register_body["user_id"]
-        .as_str()
-        .expect("register response must carry user_id")
-        .to_owned();
     assert_eq!(
         register_body["user_status"].as_str(),
         Some("pending"),
         "a self-registered user must start in pending status, got: {register_body}"
     );
-    let user_uuid = Uuid::parse_str(&user_id).expect("user_id must be a UUID");
+    let user_uuid = account_at(&resources, email).await.id;
 
     // 2. Admin approval (state transition; the HTTP approve endpoint itself is
     //    covered by admin_user_approval_e2e_test). A registered account stands
@@ -177,13 +174,7 @@ async fn register_pending_then_approve_then_login_then_onboarding() {
         201,
         "approver registration must succeed"
     );
-    let approver_body: Value = approver_resp.json();
-    let approver = Uuid::parse_str(
-        approver_body["user_id"]
-            .as_str()
-            .expect("register response must carry user_id"),
-    )
-    .expect("approver user_id must be a UUID");
+    let approver = account_at(&resources, "acting-admin@example.com").await.id;
     resources
         .common
         .repos
@@ -254,9 +245,7 @@ async fn register_account(resources: &Arc<ServerContext>, email: &str) -> (Uuid,
         .send(AuthRoutes::routes(resources.auth_routes_context()))
         .await;
     assert_eq!(resp.status(), 201, "registration must succeed");
-    let body: Value = resp.json();
-    let user_id = Uuid::parse_str(body["user_id"].as_str().expect("user_id"))
-        .expect("user_id must be a UUID");
+    let user_id = account_at(resources, email).await.id;
     let tenants = resources
         .common
         .repos

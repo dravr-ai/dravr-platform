@@ -59,7 +59,7 @@ pub use admin_guard::require_admin_session;
 // Authentication middleware
 
 /// MCP authentication middleware
-pub use auth::{AgentWriteAdmission, AuthRefusal, McpAuthMiddleware};
+pub use auth::{refuse_ended_session, AgentWriteAdmission, AuthRefusal, McpAuthMiddleware};
 /// CSRF protection layer for Axum router (validates cookie-auth state-changing requests)
 pub use csrf::csrf_protection_layer;
 /// Pure-function CSRF validator (header extraction + method-class check + token verification)

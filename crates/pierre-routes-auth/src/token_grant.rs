@@ -130,7 +130,8 @@ pub(crate) async fn handle_oauth2_token(
         resources.jwks_manager.clone(),
         resources.config.clone(),
         resources.data.clone(),
-    );
+    )
+    .with_signup_safeguards(resources.signup_safeguards());
 
     // Each grant resolves to the login-shaped response plus the refresh token
     // the client walks away with, or to the service error the tail maps to

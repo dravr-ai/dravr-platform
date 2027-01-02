@@ -32,27 +32,36 @@ async function ensureServerRunning(config = {}) {
   // server in jest globalSetup; locally a dev may already have one up. Starting a
   // fresh server per suite races server lifecycles on the shared port (bind
   // failures + cold-start health-check timeouts) — see test/helpers/global-setup.js.
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 2000);
-    const response = await fetch(healthUrl, { signal: controller.signal });
-    clearTimeout(timeout);
-
-    if (response.ok) {
-      console.log('✅ Using running Pierre server');
-      const databaseUrl = config.database || TestConfig.testDatabase;
-      // The encryption key MUST match the running server's; otherwise pierre-cli
-      // refuses to open the DB ("Encryption key mismatch") and promotion fails.
-      const encryptionKey = config.encryptionKey || TestConfig.testEncryptionKey;
-      const testToken = await registerAndGetToken(port, databaseUrl, encryptionKey);
-      return { process: null, port, logs: [], testToken, cleanup: null };
+  if (await isHealthy(healthUrl)) {
+    console.log('✅ Using running Pierre server');
+    const databaseUrl = config.database || TestConfig.testDatabase;
+    // The encryption key MUST match the running server's; otherwise pierre-cli
+    // refuses to open the DB ("Encryption key mismatch") and promotion fails.
+    const encryptionKey = config.encryptionKey || TestConfig.testEncryptionKey;
+    const testToken = await registerAndGetToken(port, databaseUrl, encryptionKey);
+    try {
+      await liftSignupCeilings(port, databaseUrl, encryptionKey);
+    } catch (error) {
+      throw new Error(`Sign-up ceilings not lifted on the running server: ${error.message}`, { cause: error });
     }
-  } catch (error) {
-    // Server not running
+    return { process: null, port, logs: [], testToken, cleanup: null };
   }
 
   console.log('🚀 Starting Pierre server for tests...');
   return await startServer({ port, ...config });
+}
+
+/**
+ * Whether a server answers at `healthUrl`. Only this probe may fail quietly:
+ * an error past it is the running server's, never a reason to start another.
+ */
+async function isHealthy(healthUrl) {
+  try {
+    const response = await fetch(healthUrl, { signal: AbortSignal.timeout(2000) });
+    return response.ok;
+  } catch (error) {
+    return false;
+  }
 }
 
 /**
@@ -262,6 +271,40 @@ async function seedCoach(email, databaseUrl, encryptionKey) {
   );
   console.log(`🧑‍🏫 Seeded ${email} as a coach with demo members (the generated roster)`);
   return true;
+}
+
+/**
+ * Lift the sign-up ceilings, as an admin would: the suites open more accounts
+ * in a minute than strangers may in an hour. The ceilings themselves are
+ * pinned by the server's own tests. An in-memory database has no admin the CLI
+ * can create, and keeps them.
+ */
+async function liftSignupCeilings(port, databaseUrl, encryptionKey) {
+  const cliPath = findPierreCli();
+  if (!databaseUrl || databaseUrl.includes(':memory:') || !cliPath) {
+    return;
+  }
+  const email = `sdk-admin-${Date.now()}@example.com`;
+  const password = 'SdkAdminPassword123!';
+  await runPierreCli(
+    cliPath,
+    ['user', 'create', '--email', email, '--password', password, '--locale', 'en', '--accept-terms'],
+    databaseUrl,
+    encryptionKey
+  );
+  const baseUrl = `http://localhost:${port}`;
+  const session = await firstPartySignIn({ baseUrl, email, password });
+  const response = await fetch(`${baseUrl}/api/admin/settings/signup`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${session.access_token}`
+    },
+    body: JSON.stringify({ daily_limit: 0, hourly_limit: 0 })
+  });
+  if (!response.ok) {
+    throw new Error(`PUT /api/admin/settings/signup answered ${response.status}: ${await response.text()}`);
+  }
 }
 
 /**

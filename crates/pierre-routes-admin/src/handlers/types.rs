@@ -150,6 +150,8 @@ pub struct UpdateSignupSettingsRequest {
     pub open: Option<bool>,
     /// The most accounts admitted in any 24 hours; zero sets no ceiling
     pub daily_limit: Option<i64>,
+    /// The most accounts strangers may open in any hour; zero sets no ceiling
+    pub hourly_limit: Option<i64>,
     /// Whether proving the address activates an account no rule admitted
     pub activate_on_verified_email: Option<bool>,
 }
@@ -161,11 +163,18 @@ pub struct SignupSettingsResponse {
     pub open: bool,
     /// The most accounts admitted in any 24 hours; zero sets no ceiling
     pub daily_limit: i64,
+    /// The most accounts strangers may open in any hour; zero sets no ceiling
+    pub hourly_limit: i64,
     /// Whether proving the address activates an account no rule admitted
     pub activate_on_verified_email: bool,
-    /// Accounts the ceiling counts: created since `counted_since`
+    /// Whether that activation is stored on but off for want of a bot check
+    pub activation_needs_human_check: bool,
+    /// Accounts the daily ceiling counts: created since `counted_since`
     pub counted: i64,
-    /// The ceiling's window start: the later of 24 hours ago and the last
+    /// Accounts strangers opened in the last hour, which the hourly ceiling
+    /// counts
+    pub counted_last_hour: i64,
+    /// The daily ceiling's window start: the later of 24 hours ago and the last
     /// reset (carnet#1131)
     pub counted_since: Timestamp,
     /// Whether the register form's bot check (Turnstile) is configured

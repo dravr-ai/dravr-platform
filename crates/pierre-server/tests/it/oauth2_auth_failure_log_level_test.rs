@@ -859,14 +859,16 @@ async fn a_database_failure_at_the_hosted_sign_in_answers_server_error_and_pages
     captured.page("Login could not complete: user lookup failed");
 }
 
-/// The password is changed and the token spent before the account is read
-/// back to lift its refused-password block: a failure there pages, and the
-/// reset is still answered as the success it is.
+/// The account is read before its password changes, to tell whose credentials
+/// a reset ends: a failure there pages, is answered as a server error, and
+/// leaves the password as it was.
 #[tokio::test]
-async fn a_reset_whose_account_cannot_be_read_back_succeeds_and_pages() {
+async fn a_reset_whose_account_cannot_be_read_changes_nothing_and_pages() {
     let resources = create_test_server_resources().await.unwrap();
     let database = &resources.agent.database;
     let (user_id, _) = create_test_user(database).await.unwrap();
+    let users = &resources.common.repos.users;
+    let before = users.get_global(user_id).await.unwrap().unwrap();
     let token = generate_link_token();
     resources
         .common
@@ -881,8 +883,8 @@ async fn a_reset_whose_account_cannot_be_read_back_succeeds_and_pages() {
         )
         .await
         .unwrap();
-    // Every read of a whole account fails; the password write names no such
-    // column and still lands.
+    // Every read of a whole account fails; a password write names no such
+    // column and would still land.
     alter_schema(
         database,
         "ALTER TABLE users RENAME COLUMN display_name TO display_name_unreachable",
@@ -898,8 +900,15 @@ async fn a_reset_whose_account_cannot_be_read_back_succeeds_and_pages() {
         .send(AuthRoutes::routes(resources.auth_routes_context()))
         .await;
 
-    assert_eq!(response.status(), 200, "{}", response.body_text());
-    captured.page("Password reset, but its refused-password windows were not forgotten");
+    assert_eq!(response.status(), 500, "{}", response.body_text());
+    captured.page("Password not reset: the account could not be read");
+    alter_schema(
+        database,
+        "ALTER TABLE users RENAME COLUMN display_name_unreachable TO display_name",
+    )
+    .await;
+    let after = users.get_global(user_id).await.unwrap().unwrap();
+    assert_eq!(after.password_hash, before.password_hash);
 }
 
 // ── The provider OAuth callback ──────────────────────────────────────────────

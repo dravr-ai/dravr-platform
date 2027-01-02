@@ -315,24 +315,24 @@ test.describe('Registration Page - API Interaction', () => {
   test('displays error message on registration failure', async ({ page }) => {
     await openRegistrationReadyToSubmit(page);
 
-    // Mock failed registration - email already exists
+    // Mock a refused registration: a domain the server takes no sign-up from
     await page.route('**/api/auth/register', async (route) => {
       await route.fulfill({
         status: 400,
         contentType: 'application/json',
         body: JSON.stringify({
-          error: 'Email address is already registered',
+          error: 'Use another email address.',
         }),
       });
     });
 
-    await page.locator('input[name="email"]').fill('existing@test.com');
+    await page.locator('input[name="email"]').fill('runner@example.com');
     await page.locator('input[name="password"]').fill('SecurePassword123');
     await page.locator('input[name="confirmPassword"]').fill('SecurePassword123');
 
     await page.getByRole('button', { name: 'Create Account' }).click();
 
-    await expect(page.getByText('Email address is already registered')).toBeVisible();
+    await expect(page.getByText('Use another email address.')).toBeVisible();
   });
 
   test('displays generic error for network failures', async ({ page }) => {
@@ -563,7 +563,6 @@ test.describe('Registration Page - Signed straight in (carnet#1147)', () => {
   ] as const) {
     test(`a ${activation} account keeps today's greeting and redeems nothing`, async ({ page }) => {
       const traffic = await mockStraightSignIn(page, {
-        user_id: 'user-123',
         user_status: 'pending',
         activation,
         message: 'Account created.',

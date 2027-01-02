@@ -421,12 +421,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const clearSignInFailure = useCallback(() => setSignInFailure(null), []);
 
-  const loginWithFirebase = async (idToken: string) => {
+  const loginWithFirebase = async (idToken: string, turnstileToken?: string) => {
     // A Google sign-in creates the account when none exists, so it carries the
     // campaign the visitor landed with, as a register does. Spent once the
     // sign-in succeeds: the account exists either way.
     const attribution = readSignupAttribution();
-    const response = await authApi.loginWithFirebase({ idToken, ...(attribution ? { attribution } : {}) });
+    const response = await authApi.loginWithFirebase({
+      idToken,
+      ...(turnstileToken ? { turnstileToken } : {}),
+      ...(attribution ? { attribution } : {}),
+    });
     clearSignupAttribution();
     // The popup sign-in never reloads the page, so a tab that signed out and
     // back in with Google keeps this provider: it must re-arm the logout

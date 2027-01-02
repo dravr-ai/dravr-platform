@@ -105,38 +105,55 @@ impl TurnstileCheck {
     }
 
     /// The check `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` configure,
-    /// or `None` when either is unset, empty or still the infrastructure's
-    /// placeholder, so sign-up runs unchecked. Says which at startup, since a
-    /// deployment missing one key would otherwise look exactly like one that
-    /// never asked for the check.
+    /// or `None` when either is unset, empty, still the infrastructure's
+    /// placeholder or one of Cloudflare's published test keys, so sign-up
+    /// runs unchecked. Says which at startup, since a deployment missing one
+    /// key would otherwise look exactly like one that never asked for the
+    /// check.
     #[must_use]
     pub fn from_env() -> Option<Self> {
-        Self::from_keys(
+        let check = Self::from_keys(
             configured_credential(env::var("TURNSTILE_SITE_KEY").ok()),
             configured_credential(env::var("TURNSTILE_SECRET_KEY").ok()),
-        )
+        );
+        match &check {
+            Ok(_) => info!("Sign-up bot check on: Cloudflare Turnstile"),
+            Err(why) => warn!(why, "Sign-up bot check off"),
+        }
+        check.ok()
     }
 
-    /// The check two configured keys make: both, or none at all.
-    fn from_keys(site: Option<String>, secret: Option<String>) -> Option<Self> {
-        match (site, secret) {
-            (Some(site), Some(secret)) => {
-                info!("Sign-up bot check on: Cloudflare Turnstile");
-                Some(Self::new(&site, &secret))
-            }
+    /// The check two configured keys make, or why they make none.
+    fn from_keys(site: Option<String>, secret: Option<String>) -> Result<Self, &'static str> {
+        let (site, secret) = match (site, secret) {
+            (Some(site), Some(secret)) => (site, secret),
             (None, None) => {
-                info!("Sign-up bot check off: TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY unset or placeholders");
-                None
+                return Err("TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are unset or placeholders")
             }
-            (site, _) => {
-                warn!(
-                    site_key_set = site.is_some(),
-                    "Sign-up bot check off: only one of TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY is configured"
-                );
-                None
-            }
+            (Some(_), None) => return Err("TURNSTILE_SECRET_KEY is unset or a placeholder"),
+            (None, Some(_)) => return Err("TURNSTILE_SITE_KEY is unset or a placeholder"),
+        };
+        if is_published_test_key(&site) || is_published_test_key(&secret) {
+            return Err("a key is one of Cloudflare's published test keys, which check nobody");
         }
+        Ok(Self::new(&site, &secret))
     }
+}
+
+/// Whether `key` is one of the keys Cloudflare publishes for tests: `1x`,
+/// `2x` or `3x`, a run of zeros and two letters. They answer the same for
+/// everyone, so they tell nobody from a bot.
+fn is_published_test_key(key: &str) -> bool {
+    let Some(rest) = ["1x", "2x", "3x"]
+        .iter()
+        .find_map(|prefix| key.strip_prefix(prefix))
+    else {
+        return false;
+    };
+    let letters = rest.trim_start_matches('0');
+    letters.len() == 2
+        && letters.len() < rest.len()
+        && letters.bytes().all(|b| b.is_ascii_uppercase())
 }
 
 #[async_trait]
@@ -216,6 +233,7 @@ mod tests {
             configured_credential(site.map(str::to_owned)),
             configured_credential(secret.map(str::to_owned)),
         )
+        .ok()
     }
 
     #[test]
@@ -243,6 +261,24 @@ mod tests {
         assert!(
             keys(Some(PLACEHOLDER), Some("0x4AAA-secret")).is_none(),
             "bug: a placeholder site key turned the check on"
+        );
+    }
+
+    #[test]
+    fn cloudflares_published_test_keys_leave_the_check_off() {
+        for (site, secret) in [
+            (TEST_SITE_KEY, "1x0000000000000000000000000000000AA"),
+            ("3x00000000000000000000FF", "0x4AAA-secret"),
+            ("0x4AAA-site", "2x0000000000000000000000000000000AA"),
+        ] {
+            assert!(
+                keys(Some(site), Some(secret)).is_none(),
+                "{site} with {secret} tells nobody from a bot"
+            );
+        }
+        assert!(
+            !is_published_test_key("0x4AAAAAAABkMYinukE8nzYS"),
+            "a real key starts 0x"
         );
     }
 

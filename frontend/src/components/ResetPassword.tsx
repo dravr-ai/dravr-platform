@@ -6,9 +6,10 @@
 
 import React, { useState } from 'react';
 import { authApi } from '../services/api';
-import { Button, Input, RevealButton, Alert } from './ui';
+import { Button, Input, Alert } from './ui';
+import { NewPasswordFields } from './NewPasswordFields';
 import { useTranslation } from '@pierre/i18n';
-import { isPasswordLongEnough } from '@pierre/ui-logic';
+import { newPasswordProblem, resetFailure } from '../utils/newPassword';
 
 interface ResetPasswordProps {
   email: string;
@@ -25,9 +26,7 @@ export default function ResetPassword({
 }: ResetPasswordProps) {
   const { t } = useTranslation();
   const [code, setCode] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [newPassword, setNewPassword] = useState({ password: '', confirmation: '' });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -41,44 +40,23 @@ export default function ResetPassword({
       return;
     }
 
-    if (!isPasswordLongEnough(newPassword)) {
-      setError(t('app.passwordTooShort'));
-      return;
-    }
-
-    if (newPassword !== confirmPassword) {
-      setError(t('app.passwordsDoNotMatch'));
+    const problem = newPasswordProblem(newPassword.password, newPassword.confirmation);
+    if (problem) {
+      setError(t(problem));
       return;
     }
 
     setIsLoading(true);
 
     try {
-      const response = await authApi.resetPassword(trimmedCode, newPassword);
+      const response = await authApi.resetPassword(trimmedCode, newPassword.password);
       onResetSuccess(response.message || t('app.passwordResetDone'));
     } catch (err: unknown) {
-      const apiError = err as { response?: { data?: { message?: string; error?: string }; status?: number } };
-      if (apiError.response?.status === 404) {
-        setError(t('app.codeInvalidOrExpired'));
-      } else {
-        setError(
-          apiError.response?.data?.message ||
-            apiError.response?.data?.error ||
-            t('app.resetFailedRetry'),
-        );
-      }
+      setError(resetFailure(err, t));
     } finally {
       setIsLoading(false);
     }
   };
-
-  const passwordToggle = (
-    <RevealButton
-  revealed={showPassword}
-  onToggle={() => setShowPassword(!showPassword)}
-  label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
-/>
-  );
 
   return (
     <div className="min-h-dvh flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 bg-surface pad-safe-top">
@@ -134,38 +112,7 @@ export default function ResetPassword({
                   variant="dark"
                 />
 
-                <Input
-                  id="newPassword"
-                  name="newPassword"
-                  type={showPassword ? 'text' : 'password'}
-                  label={t('auth.newPasswordLabel')}
-                  autoComplete="new-password"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  required
-                  placeholder={t('auth.newPasswordPlaceholderReset')}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  variant="dark"
-                  rightIcon={passwordToggle}
-                />
-
-                <Input
-                  id="confirmPassword"
-                  name="confirmPassword"
-                  type={showPassword ? 'text' : 'password'}
-                  label={t('auth.confirmNewPasswordLabel')}
-                  autoComplete="new-password"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  required
-                  placeholder={t('auth.confirmNewPasswordPlaceholder')}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  variant="dark"
-                />
+                <NewPasswordFields value={newPassword} onChange={setNewPassword} />
               </div>
 
               <Button size="lg"

@@ -10,6 +10,8 @@ import { useAuth } from '../hooks/useAuth';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { usePopupReturnWatch } from '../hooks/usePopupReturnWatch';
 import { describeGoogleFailure } from '../firebase/googleFailure';
+import { holdGoogleSignUp, takeGoogleSignUp } from '../firebase/heldGoogleSignUp';
+import { isHumanCheckRequired } from '@pierre/ui-logic';
 
 interface GoogleSignInButtonProps {
   /** The ground the "or" label sits on, so it masks the rule behind it. */
@@ -20,9 +22,20 @@ interface GoogleSignInButtonProps {
   onError: (message: string) => void;
   /** Spins the button while a sign-in started elsewhere completes: Login's redirect return leg. */
   busy?: boolean;
+  /**
+   * The create-account form's bot check, when the server asks for one: the
+   * token once it passed, `null` until then, which holds the button.
+   */
+  humanCheck?: { token: string | null };
+  /**
+   * Called in place of `onError` when the sign-in would open an account and
+   * the server wants the bot check first. The token Google issued is kept for
+   * the create-account form ({@link takeGoogleSignUp}).
+   */
+  onHumanCheckRequired?: () => void;
 }
 
-export function GoogleSignInButton({ dividerSurface, onStart, onError, busy = false }: GoogleSignInButtonProps) {
+export function GoogleSignInButton({ dividerSurface, onStart, onError, busy = false, humanCheck, onHumanCheckRequired }: GoogleSignInButtonProps) {
   const { t } = useTranslation();
   const { loginWithFirebase } = useAuth();
   const online = useOnlineStatus();
@@ -53,8 +66,12 @@ export function GoogleSignInButton({ dividerSurface, onStart, onError, busy = fa
       // (in-app browsers), signInWithGoogle falls back to a full-page redirect
       // and returns null. The app comes back on '/', where Login's redirect
       // effect picks the result up, so there is nothing more to do here.
-      const { signInWithGoogle } = await import('../firebase/firebase');
-      idToken = await signInWithGoogle();
+      // A newcomer the sign-in screen sent here has been to Google already.
+      idToken = humanCheck ? takeGoogleSignUp() : null;
+      if (!idToken) {
+        const { signInWithGoogle } = await import('../firebase/firebase');
+        idToken = await signInWithGoogle();
+      }
     } catch (err: unknown) {
       stopWatching();
       // An abandoned attempt has already been put down; a banner arriving
@@ -79,9 +96,16 @@ export function GoogleSignInButton({ dividerSurface, onStart, onError, busy = fa
     const isLatest = () => attempt === attemptRef.current;
     if (isLatest()) setIsStarting(true);
     try {
-      await loginWithFirebase(idToken);
+      await (humanCheck?.token ? loginWithFirebase(idToken, humanCheck.token) : loginWithFirebase(idToken));
     } catch (err: unknown) {
-      if (isLatest()) onError(describeGoogleFailure(err, online, t));
+      if (isLatest()) {
+        if (onHumanCheckRequired && isHumanCheckRequired(err)) {
+          holdGoogleSignUp(idToken);
+          onHumanCheckRequired();
+        } else {
+          onError(describeGoogleFailure(err, online, t));
+        }
+      }
     }
     if (isLatest()) setIsStarting(false);
   };
@@ -102,7 +126,7 @@ export function GoogleSignInButton({ dividerSurface, onStart, onError, busy = fa
       <button
         type="button"
         onClick={handleClick}
-        disabled={isLoading}
+        disabled={isLoading || humanCheck?.token === null}
         className="w-full flex items-center justify-center gap-3 px-4 py-2.5 rounded-lg border ghost-border-strong bg-transparent hover:bg-surface-container-low transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-on-surface font-medium"
       >
         {isLoading ? (

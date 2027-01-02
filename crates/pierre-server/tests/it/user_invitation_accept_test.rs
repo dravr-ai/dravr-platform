@@ -28,6 +28,7 @@ use std::collections::HashMap;
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
 use helpers::axum_test::AxumTestRequest;
 use helpers::first_party_sign_in::SignIn;
+use helpers::sign_up::account_at;
 use pierre_config::admin_types::{ConfigScope, UpdateConfigRequest};
 use pierre_config::cohorts::ALPHA_DEFAULT_UNTIL_KEY;
 use pierre_config::environment::{
@@ -131,7 +132,7 @@ async fn admin(resources: &Arc<ServerContext>, email: &str) -> Uuid {
     let status = response.status();
     let body: Value = response.json();
     assert_eq!(status, 201, "admin registration must succeed: {body}");
-    Uuid::parse_str(body["user_id"].as_str().unwrap()).unwrap()
+    account_at(resources, email).await.id
 }
 
 /// Issue an invitation through the service the admin route calls.

@@ -77,13 +77,31 @@ describe('Register sign-up guards', () => {
   })
 
   it('shows the paused notice instead of the form while sign-up is closed', async () => {
-    vi.mocked(authApi.getSignupConfig).mockResolvedValue({ ...OPEN_SIGNUP_CONFIG, open: false })
+    vi.mocked(authApi.getSignupConfig).mockResolvedValue({
+      ...OPEN_SIGNUP_CONFIG,
+      open: false,
+      open_with_code: false,
+    })
 
     const { container } = renderRegister()
 
     expect(await screen.findByTestId('signup-paused')).toBeInTheDocument()
     expect(container.querySelector('form')).toBeNull()
     expect(container.querySelector('#email')).toBeNull()
+    expect(screen.queryByTestId('signup-code-reveal')).toBeNull()
+  })
+
+  it('opens the form to a signup code while only a ceiling is reached', async () => {
+    vi.mocked(authApi.getSignupConfig).mockResolvedValue({ ...OPEN_SIGNUP_CONFIG, open: false })
+
+    const { container } = renderRegister()
+
+    expect(await screen.findByTestId('signup-paused')).toBeInTheDocument()
+    expect(container.querySelector('form')).toBeNull()
+    fireEvent.click(screen.getByTestId('signup-code-reveal'))
+
+    expect(container.querySelector('#email')).not.toBeNull()
+    expect(container.querySelector('#signupCode')).toBeRequired()
   })
 
   it('blocks sign-up behind an error and a retry when the sign-up config cannot be read', async () => {
@@ -140,7 +158,6 @@ describe('Register sign-up guards', () => {
   it('holds submit until Turnstile passes, then sends its token', async () => {
     vi.mocked(authApi.getSignupConfig).mockResolvedValue({ ...OPEN_SIGNUP_CONFIG, turnstile_site_key: TEST_SITE_KEY })
     vi.mocked(authApi.register).mockResolvedValue({
-      user_id: 'u1',
       email: 'new@example.com',
       user_status: 'pending',
       activation: 'confirm_email',
@@ -248,7 +265,6 @@ describe('the required Terms and Privacy box (carnet#1081)', () => {
 
   it('sends the versions the server named, the age confirmed and the language read in', async () => {
     vi.mocked(authApi.register).mockResolvedValue({
-      user_id: 'u1',
       email: 'new@example.com',
       user_status: 'pending',
       activation: 'confirm_email',

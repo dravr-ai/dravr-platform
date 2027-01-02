@@ -53,7 +53,9 @@ use serde_json::json;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
-use super::consent::{CONSENT_EXPIRED, CONSENT_NOT_RECORDED, CONSENT_UNAVAILABLE};
+use super::consent::{
+    ACCOUNT_UNAVAILABLE, CONSENT_EXPIRED, CONSENT_NOT_RECORDED, CONSENT_UNAVAILABLE,
+};
 use super::consent_text::ConsentText;
 use super::federated_login::no_store;
 use super::picker::GrantChoice;
@@ -398,7 +400,14 @@ impl OAuth2Routes {
                 PASSKEYS_UNAVAILABLE,
             );
         };
-        let Some(user_id) = Self::extract_authenticated_user(&headers, &context).await.0 else {
+        let Ok((session, _)) = Self::extract_authenticated_user(&headers, &context).await else {
+            return options_refusal(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                ACCOUNT_UNAVAILABLE,
+            );
+        };
+        let Some(user_id) = session else {
             return options_refusal(
                 StatusCode::UNAUTHORIZED,
                 "login_required",

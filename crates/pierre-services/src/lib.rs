@@ -391,6 +391,10 @@ pub mod group_invite_hold;
 pub mod link_token;
 /// Signup codes: mint, list, revoke, resolve and claim (carnet#1128)
 pub mod signup_codes;
+/// The email domains self-serve sign-up refuses (carnet#2224)
+pub mod signup_domains;
+/// The per-address window and the bot check a door that opens an account applies
+pub mod signup_guards;
 /// The admin's bounds on self-serve sign-up (carnet#1063)
 pub mod signup_policy;
 

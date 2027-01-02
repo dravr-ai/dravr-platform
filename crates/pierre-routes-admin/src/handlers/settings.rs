@@ -19,7 +19,7 @@ use pierre_core::admin::models::ValidatedAdminToken;
 use pierre_core::errors::AppResult;
 use pierre_services::admin_settings::{get_auto_approval_settings, set_auto_approval};
 use pierre_services::signup_policy::{
-    ceiling_count, reset_ceiling_count, resolve_signup_policy, set_signup_policy,
+    ceiling_count, hourly_count, reset_ceiling_count, resolve_signup_policy, set_signup_policy,
     SignupPolicyUpdate,
 };
 
@@ -37,12 +37,18 @@ const SIGNUP_DESCRIPTION: &str = "open is the kill switch for every self-serve s
      (the register form, the messaging link page, in-chat sign-up, a first Google sign-in). \
      daily_limit caps the accounts created in any 24 hours (0 sets no ceiling); \
      counted is how many it counts since counted_since, which a reset moves to now. \
+     hourly_limit caps the accounts strangers open in any hour (0 sets no ceiling), \
+     counted_last_hour being how many it counts; a signup code is held to neither ceiling. \
      activate_on_verified_email lets a self-registered account activate itself by \
-     confirming its email address.";
+     confirming its email address; it needs the bot check (turnstile_configured), and \
+     activation_needs_human_check says it is on and waiting for one. \
+     While open is false a waiting self-registered account stays pending even once its \
+     address is confirmed, unless an admin approves it or allowed its address; after \
+     open is true again it activates at its next sign-in if a rule still admits it.";
 
 /// What the setting means, returned with every read and write.
 const AUTO_APPROVAL_DESCRIPTION: &str = "When enabled, all new registrations are auto-approved. \
-     When disabled, only emails from auto_approve_domains are auto-approved.";
+     When disabled, only emails from auto_approve_domains are auto-approved, once confirmed.";
 
 /// Refuse a caller that may not read or change these settings. Each applies to
 /// every tenant's sign-ups, so past `ManageUsers` the credential must reach the
@@ -169,15 +175,19 @@ pub(crate) async fn handle_set_auto_approval(
     ))
 }
 
-/// The sign-up settings in force, with the count the ceiling meets.
+/// The sign-up settings in force, with the count each ceiling meets.
 async fn signup_settings(context: &AdminApiContext) -> AppResult<SignupSettingsResponse> {
-    let policy = resolve_signup_policy(&context.database).await;
-    let count = ceiling_count(&context.database, context.repos.users.as_ref()).await?;
+    let policy = resolve_signup_policy(&context.database, context.human_check_configured).await;
+    let count = ceiling_count(&context.database, &context.repos).await?;
+    let last_hour = hourly_count(&context.database, &context.repos).await?;
     Ok(SignupSettingsResponse {
         open: policy.open,
         daily_limit: policy.daily_limit,
+        hourly_limit: policy.hourly_limit,
         activate_on_verified_email: policy.activate_on_verified_email,
+        activation_needs_human_check: policy.activation_needs_human_check,
         counted: count.counted,
+        counted_last_hour: last_hour.counted,
         counted_since: count.since,
         turnstile_configured: context.human_check_configured,
         description: SIGNUP_DESCRIPTION.to_owned(),
@@ -193,11 +203,12 @@ const fn on_off(enabled: bool) -> &'static str {
     }
 }
 
-/// The three admin-set sign-up values, as the trail stores them.
+/// The admin-set sign-up values, as the trail stores them.
 fn signup_policy_json(settings: &SignupSettingsResponse) -> Value {
     json!({
         "open": settings.open,
         "daily_limit": settings.daily_limit,
+        "hourly_limit": settings.hourly_limit,
         "activate_on_verified_email": settings.activate_on_verified_email,
     })
 }
@@ -219,6 +230,12 @@ fn signup_change_summary(
         changes.push(format!(
             "daily limit {} → {}",
             before.daily_limit, after.daily_limit
+        ));
+    }
+    if before.hourly_limit != after.hourly_limit {
+        changes.push(format!(
+            "hourly limit {} → {}",
+            before.hourly_limit, after.hourly_limit
         ));
     }
     if before.activate_on_verified_email != after.activate_on_verified_email {
@@ -256,7 +273,7 @@ pub(crate) async fn handle_get_signup_settings(
 }
 
 /// Handle changing the self-serve sign-up settings: the kill switch, the
-/// 24-hour ceiling, activation on a verified email. Fields the request leaves
+/// 24-hour and hourly ceilings, activation on a verified email. Fields the request leaves
 /// out keep their stored values; the response reads them all back.
 pub(crate) async fn handle_set_signup_settings(
     State(context): State<Arc<AdminApiContext>>,
@@ -272,8 +289,10 @@ pub(crate) async fn handle_set_signup_settings(
         SignupPolicyUpdate {
             open: request.open,
             daily_limit: request.daily_limit,
+            hourly_limit: request.hourly_limit,
             activate_on_verified_email: request.activate_on_verified_email,
         },
+        context.human_check_configured,
     )
     .await?;
     let settings = signup_settings(&context).await?;
@@ -281,6 +300,7 @@ pub(crate) async fn handle_set_signup_settings(
     info!(
         open = settings.open,
         daily_limit = settings.daily_limit,
+        hourly_limit = settings.hourly_limit,
         self_activation,
         token_id = %admin_token.token_id,
         "Sign-up settings updated"
@@ -303,8 +323,8 @@ pub(crate) async fn handle_set_signup_settings(
     ))
 }
 
-/// Handle resetting the daily ceiling's count to zero now, leaving the limit
-/// as it is (carnet#1131). The response reads the settings back.
+/// Handle resetting both ceilings' counts to zero now, leaving the limits
+/// as they are (carnet#1131). The response reads the settings back.
 pub(crate) async fn handle_reset_signup_count(
     State(context): State<Arc<AdminApiContext>>,
     Extension(admin_token): Extension<ValidatedAdminToken>,
@@ -314,16 +334,16 @@ pub(crate) async fn handle_reset_signup_count(
     }
     reset_ceiling_count(&context.database, admin_token.operator_user_id).await?;
     let settings = signup_settings(&context).await?;
-    info!(token_id = %admin_token.token_id, "Sign-up daily count reset");
+    info!(token_id = %admin_token.token_id, "Sign-up counts reset");
     let audit = AuditDetail::new(
         "settings.signup.reset_count",
-        "Reset the sign-up daily count to 0",
+        "Reset the sign-up counts to 0",
     );
     Ok(audit.attach(
         json_response(
             AdminResponse {
                 success: true,
-                message: "Sign-up daily count reset".to_owned(),
+                message: "Sign-up counts reset".to_owned(),
                 data: to_value(settings).ok(),
             },
             StatusCode::OK,

@@ -24,26 +24,32 @@
 //! 6. the confirmation link is claimed only by the page's button, so a
 //!    scanner following it spends nothing, a second press answers as the
 //!    first, and an expired link re-sends from itself;
-//! 7. the admin settings route reads and writes all three knobs, for a
+//! 7. the admin settings route reads and writes every knob, for a
 //!    credential that reaches the whole platform and no other.
 
 use crate::admin_token_routes_test::{bearer, mint, mint_bound};
 use crate::common;
 use crate::helpers;
+use crate::passkey_enrolment_test::Mailbox;
 use secrecy::SecretString;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::StatusCode;
 use axum::Router;
 use dravr_tronc::dates::{Elapsed, Timestamp};
+use futures_util::future::join_all;
 use helpers::axum_test::AxumTestRequest;
 use helpers::billing_switch::set_billing_open;
+use helpers::notify_capture::capture_logs;
+use helpers::sign_up::{account_at, settle, with_bot_check, TEST_SITE_KEY};
 use pierre_auth::dto::auth::{LoginRequest, RegisterRequest};
-use pierre_auth::human_check::{HumanCheck, HumanCheckVerdict};
+use pierre_auth::human_check::HumanCheckVerdict;
+use pierre_auth::security::cookies::registering_browser_cookie_name;
 use pierre_config::admin_types::ConfigScope;
 use pierre_config::constants::oauth_rate_limiting::SIGN_UP_RPM;
 use pierre_config::environment::{
@@ -55,13 +61,18 @@ use pierre_core::constants::legal::{
     MIN_AGE, PRIVACY_ACCEPTANCE_VERSION, PRIVACY_URL, TERMS_ACCEPTANCE_VERSION, TERMS_URL,
 };
 use pierre_core::models::{InvitationKind, TenantId, UserStatus};
-use pierre_database::database::system_settings::SETTING_SIGNUP_DAILY_LIMIT_RESET_AT;
+use pierre_database::database::system_settings::{
+    SETTING_SIGNUP_DAILY_LIMIT_RESET_AT, SETTING_SIGNUP_OPEN,
+};
 use pierre_mcp_server::constants::system_config::STARTER_MONTHLY_LIMIT;
 use pierre_mcp_server::mcp::resources::{ServerContext, ServerContextOptions};
 use pierre_routes_admin::{AdminApiContext, AdminApiContextInit, AdminRoutes};
 use pierre_routes_auth::AuthRoutes;
 use pierre_services::invitation::{self, InviteOutcome};
 use pierre_services::link_token::generate_link_token;
+use pierre_services::signup_domains::{
+    MailHost, MailHostLookup, SignupDomains, EMAIL_DOMAIN_REFUSED,
+};
 use pierre_services::signup_policy::{
     resolve_signup_policy, set_signup_policy, SignupPolicyUpdate, SIGNUP_PAUSED,
 };
@@ -71,12 +82,18 @@ use uuid::Uuid;
 
 const PASSWORD: &str = "securePassword123";
 
-/// Cloudflare's published always-pass site key, as a configured widget would carry.
-const TEST_SITE_KEY: &str = "1x00000000000000000000AA";
+/// The cookie of the one browser these tests register and confirm in: the
+/// form keeps a secret the browser already has.
+fn browser_cookie() -> String {
+    format!(
+        "{}=AbCd1234EfGh5678.IjKl9012MnOp3456QrSt7890",
+        registering_browser_cookie_name()
+    )
+}
 
 /// A real server context over an in-memory database, with registration left
 /// in the pending → admin-approval posture.
-async fn context() -> ServerContext {
+pub(crate) async fn context() -> ServerContext {
     common::init_server_config();
     let database = common::create_test_database().await.unwrap();
     let auth_manager = common::create_test_auth_manager();
@@ -135,7 +152,7 @@ async fn context() -> ServerContext {
 
 /// The auth routes as served behind a TCP peer at `client`, outside every
 /// trusted network, so the peer is the client the window is keyed on.
-fn auth_routes_from(resources: &ServerContext, client: Ipv4Addr) -> Router {
+pub(crate) fn auth_routes_from(resources: &ServerContext, client: Ipv4Addr) -> Router {
     AuthRoutes::routes(resources.auth_routes_context())
         .layer(MockConnectInfo(SocketAddr::new(IpAddr::V4(client), 40_000)))
 }
@@ -150,6 +167,7 @@ async fn register(router: Router, email: &str, token: Option<&str>) -> (u16, Val
         body["turnstile_token"] = json!(token);
     }
     let response = AxumTestRequest::post("/api/auth/register")
+        .header("cookie", &browser_cookie())
         .json(&body)
         .send(router)
         .await;
@@ -167,43 +185,18 @@ async fn signup_config(router: Router) -> Value {
 }
 
 async fn status_of(resources: &ServerContext, email: &str) -> UserStatus {
-    resources
-        .common
-        .repos
-        .users
-        .get_by_email(email)
-        .await
-        .unwrap()
-        .expect("the account exists")
-        .user_status
+    account_at(resources, email).await.user_status
 }
 
 async fn set_policy(resources: &ServerContext, update: SignupPolicyUpdate) {
-    set_signup_policy(&resources.agent.database, update)
+    let human_check = resources.auth.human_check.is_some();
+    set_signup_policy(&resources.agent.database, update, human_check)
         .await
         .unwrap();
 }
 
-/// A bot check whose every token gets `verdict`.
-struct FakeCheck {
-    verdict: HumanCheckVerdict,
-}
-
-#[async_trait]
-impl HumanCheck for FakeCheck {
-    fn site_key(&self) -> &str {
-        TEST_SITE_KEY
-    }
-
-    async fn verify(&self, _token: &str, _remote_ip: Option<IpAddr>) -> HumanCheckVerdict {
-        self.verdict
-    }
-}
-
-async fn context_with_check(verdict: HumanCheckVerdict) -> ServerContext {
-    let mut resources = context().await;
-    resources.auth.human_check = Some(Arc::new(FakeCheck { verdict }));
-    resources
+async fn context_with_check(verdict: HumanCheckVerdict) -> Arc<ServerContext> {
+    with_bot_check(&context().await, verdict)
 }
 
 // ---------------------------------------------------------------------------
@@ -242,7 +235,9 @@ async fn a_closed_switch_refuses_the_register_form_and_says_so_up_front() {
             .is_none(),
         "a refused sign-up writes no account"
     );
-    assert_eq!(signup_config(auth_routes(&resources)).await["open"], false);
+    let config = signup_config(auth_routes(&resources)).await;
+    assert_eq!(config["open"], false);
+    assert_eq!(config["open_with_code"], false, "no code opens the switch");
 }
 
 #[tokio::test]
@@ -355,7 +350,9 @@ async fn the_ceiling_admits_up_to_its_limit_then_refuses() {
     .await;
     assert_eq!(second, 429, "past the ceiling, from any address: {body}");
     assert!(body.to_string().contains(SIGNUP_PAUSED), "{body}");
-    assert_eq!(signup_config(auth_routes(&resources)).await["open"], false);
+    let config = signup_config(auth_routes(&resources)).await;
+    assert_eq!(config["open"], false);
+    assert_eq!(config["open_with_code"], true, "a code is past the ceiling");
 }
 
 #[tokio::test]
@@ -388,6 +385,15 @@ async fn the_ceiling_counts_only_the_last_24_hours() {
 #[tokio::test]
 async fn one_address_gets_a_window_of_sign_ups_and_another_address_its_own() {
     let resources = context().await;
+    // The window under test, not the hourly ceiling every address shares.
+    set_policy(
+        &resources,
+        SignupPolicyUpdate {
+            hourly_limit: Some(0),
+            ..Default::default()
+        },
+    )
+    .await;
     let crowded = Ipv4Addr::new(198, 51, 100, 20);
 
     for n in 0..SIGN_UP_RPM {
@@ -552,8 +558,10 @@ async fn cloudflare_out_of_reach_does_not_close_sign_up() {
 // 5. Activation on a verified address
 // ---------------------------------------------------------------------------
 
-async fn self_activating() -> ServerContext {
-    let resources = context().await;
+/// Sign-up open to verified addresses, behind a bot check that vouches for
+/// every token.
+pub(crate) async fn self_activating() -> Arc<ServerContext> {
+    let resources = context_with_check(HumanCheckVerdict::Passed).await;
     set_policy(
         &resources,
         SignupPolicyUpdate {
@@ -567,7 +575,11 @@ async fn self_activating() -> ServerContext {
 
 /// Store a confirmation link for `user_id` valid for `ttl_minutes` (negative
 /// for one already expired), returning the token it mails.
-async fn mint_link(resources: &ServerContext, user_id: Uuid, ttl_minutes: i64) -> String {
+pub(crate) async fn mint_link(
+    resources: &ServerContext,
+    user_id: Uuid,
+    ttl_minutes: i64,
+) -> String {
     let generated = generate_link_token();
     resources
         .common
@@ -592,6 +604,7 @@ async fn press_confirm(resources: &ServerContext, token: &str) -> String {
 /// Press the confirmation page's button for `token` from `client`.
 async fn press_confirm_from(resources: &ServerContext, client: Ipv4Addr, token: &str) -> String {
     let response = AxumTestRequest::post("/api/auth/verify-email")
+        .header("cookie", &browser_cookie())
         .json(&json!({ "token": token }))
         .send(auth_routes_from(resources, client))
         .await;
@@ -610,7 +623,8 @@ async fn follow_confirmation_link(resources: &ServerContext, user_id: Uuid) -> S
 #[tokio::test]
 async fn an_unproven_sign_up_waits_and_is_told_to_confirm_its_address() {
     let resources = self_activating().await;
-    let (status, body) = register(auth_routes(&resources), "unproven@example.com", None).await;
+    let (status, body) =
+        register(auth_routes(&resources), "unproven@example.com", Some("ok")).await;
     assert_eq!(status, 201);
     assert_eq!(
         body["user_status"], "pending",
@@ -628,8 +642,7 @@ async fn an_unproven_sign_up_waits_and_is_told_to_confirm_its_address() {
 #[tokio::test]
 async fn following_the_confirmation_link_activates_the_account() {
     let resources = self_activating().await;
-    let (_, body) = register(auth_routes(&resources), "proven@example.com", None).await;
-    let user_id = Uuid::parse_str(body["user_id"].as_str().unwrap()).unwrap();
+    let user_id = registered(&resources, "proven@example.com").await;
 
     assert_eq!(
         follow_confirmation_link(&resources, user_id).await,
@@ -645,8 +658,7 @@ async fn following_the_confirmation_link_activates_the_account() {
 #[tokio::test]
 async fn without_self_activation_a_proven_address_still_waits_for_review() {
     let resources = context().await;
-    let (_, body) = register(auth_routes(&resources), "reviewed@example.com", None).await;
-    let user_id = Uuid::parse_str(body["user_id"].as_str().unwrap()).unwrap();
+    let user_id = registered(&resources, "reviewed@example.com").await;
 
     assert_eq!(
         follow_confirmation_link(&resources, user_id).await,
@@ -668,9 +680,8 @@ async fn login(resources: &ServerContext, email: &str) -> Value {
 
 #[tokio::test]
 async fn an_address_proven_before_sign_up_opened_activates_at_the_next_sign_in() {
-    let resources = context().await;
-    let (_, body) = register(auth_routes(&resources), "early@example.com", None).await;
-    let user_id = Uuid::parse_str(body["user_id"].as_str().unwrap()).unwrap();
+    let resources = context_with_check(HumanCheckVerdict::Passed).await;
+    let user_id = registered(&resources, "early@example.com").await;
     resources
         .common
         .repos
@@ -697,7 +708,12 @@ async fn an_address_proven_before_sign_up_opened_activates_at_the_next_sign_in()
 #[tokio::test]
 async fn an_unproven_address_never_activates_at_sign_in() {
     let resources = self_activating().await;
-    register(auth_routes(&resources), "never-proven@example.com", None).await;
+    register(
+        auth_routes(&resources),
+        "never-proven@example.com",
+        Some("ok"),
+    )
+    .await;
     login(&resources, "never-proven@example.com").await;
     assert_eq!(
         status_of(&resources, "never-proven@example.com").await,
@@ -745,11 +761,11 @@ async fn plan_step_call(
 
 /// Sign up with billing open to everyone.
 async fn open_billing(policy_on: bool) -> Arc<ServerContext> {
-    let resources = Arc::new(if policy_on {
+    let resources = if policy_on {
         self_activating().await
     } else {
-        context().await
-    });
+        Arc::new(context().await)
+    };
     set_billing_open(&resources, ConfigScope::Global, true).await;
     resources
 }
@@ -860,8 +876,11 @@ async fn links_minted(resources: &ServerContext, user_id: Uuid) -> i64 {
 }
 
 async fn registered(resources: &ServerContext, email: &str) -> Uuid {
-    let (_, body) = register(auth_routes(resources), email, None).await;
-    Uuid::parse_str(body["user_id"].as_str().unwrap()).unwrap()
+    let (status, body) = register(auth_routes(resources), email, Some("ok")).await;
+    assert_eq!(status, 201, "{body}");
+    // The links counted below are the test's own, not the registration's.
+    settle(resources).await;
+    account_at(resources, email).await.id
 }
 
 #[tokio::test]
@@ -951,6 +970,7 @@ async fn an_expired_link_resends_from_the_link_without_the_address() {
         200,
         "a resend by link answers with the neutral message"
     );
+    settle(&resources).await;
     assert_eq!(
         links_minted(&resources, user_id).await,
         before + 1,
@@ -978,6 +998,7 @@ async fn a_wrong_verifier_learns_nothing_and_mails_nothing() {
         .send(auth_routes(&resources))
         .await;
     assert_eq!(response.status(), 200, "the same neutral answer");
+    settle(&resources).await;
     assert_eq!(
         links_minted(&resources, user_id).await,
         before,
@@ -1015,6 +1036,7 @@ async fn a_locked_out_link_answers_no_one_even_with_the_right_verifier() {
         .send(auth_routes(&resources))
         .await;
     assert_eq!(response.status(), 200, "the same neutral answer");
+    settle(&resources).await;
     assert_eq!(
         links_minted(&resources, user_id).await,
         before,
@@ -1104,6 +1126,12 @@ async fn the_admin_route_reads_and_writes_every_knob() {
         .assert_status(StatusCode::OK)
         .json();
     assert_eq!(shown["data"]["open"], true);
+    assert_eq!(shown["data"]["hourly_limit"], 5, "five an hour by default");
+    assert_eq!(
+        shown["data"]["daily_limit"], 25,
+        "twenty-five a day by default"
+    );
+    assert_eq!(shown["data"]["counted_last_hour"], 0, "{shown}");
     assert_eq!(shown["data"]["activate_on_verified_email"], false);
     assert_eq!(shown["data"]["turnstile_configured"], true);
     assert!(shown["data"]["counted"].is_i64());
@@ -1111,7 +1139,12 @@ async fn the_admin_route_reads_and_writes_every_knob() {
 
     let updated: Value = AxumTestRequest::put("/admin/settings/signup")
         .header("authorization", &bearer)
-        .json(&json!({ "open": false, "daily_limit": 0, "activate_on_verified_email": true }))
+        .json(&json!({
+            "open": false,
+            "daily_limit": 0,
+            "hourly_limit": 12,
+            "activate_on_verified_email": true
+        }))
         .send(admin_api(&resources, true))
         .await
         .assert_status(StatusCode::OK)
@@ -1129,6 +1162,7 @@ async fn the_admin_route_reads_and_writes_every_knob() {
         .assert_status(StatusCode::OK)
         .json();
     assert_eq!(partial["data"]["open"], true);
+    assert_eq!(partial["data"]["hourly_limit"], 12, "{partial}");
     assert_eq!(partial["data"]["daily_limit"], 0);
     assert_eq!(partial["data"]["activate_on_verified_email"], true);
 }
@@ -1174,7 +1208,7 @@ async fn the_admin_route_refuses_a_token_that_does_not_reach_the_platform() {
     )
     .await
     .unwrap();
-    let policy = resolve_signup_policy(&resources.agent.database).await;
+    let policy = resolve_signup_policy(&resources.agent.database, true).await;
 
     for (who, token) in [("unbound", unbound), ("bound", bearer(&bound))] {
         for (what, request) in [
@@ -1205,7 +1239,7 @@ async fn the_admin_route_refuses_a_token_that_does_not_reach_the_platform() {
     }
 
     assert_eq!(
-        resolve_signup_policy(&resources.agent.database).await,
+        resolve_signup_policy(&resources.agent.database, true).await,
         policy,
         "a refused write changes no setting"
     );
@@ -1219,4 +1253,411 @@ async fn the_admin_route_refuses_a_token_that_does_not_reach_the_platform() {
             .is_none(),
         "a refused reset restarts no count"
     );
+}
+
+/// Activation on a proven address needs the bot check: the route refuses to
+/// turn it on without one, and one stored while a check was configured stops
+/// activating the moment the check is gone.
+#[tokio::test]
+async fn activation_on_a_proven_address_needs_the_bot_check() {
+    let bare = Arc::new(context().await);
+    let bearer = platform_bearer(&bare).await;
+    let refused = AxumTestRequest::put("/admin/settings/signup")
+        .header("authorization", &bearer)
+        .json(&json!({ "activate_on_verified_email": true, "open": false }))
+        .send(admin_api(&bare, false))
+        .await;
+    assert_eq!(refused.status(), 400, "{}", refused.body_text());
+    assert_eq!(
+        signup_config(auth_routes(&bare)).await["open"],
+        true,
+        "a refused write stores none of its fields"
+    );
+
+    let checked = with_bot_check(&bare, HumanCheckVerdict::Passed);
+    set_policy(
+        &checked,
+        SignupPolicyUpdate {
+            activate_on_verified_email: Some(true),
+            ..Default::default()
+        },
+    )
+    .await;
+    let shown: Value = AxumTestRequest::get("/admin/settings/signup")
+        .header("authorization", &bearer)
+        .send(admin_api(&bare, false))
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    assert_eq!(
+        shown["data"]["activate_on_verified_email"], false,
+        "{shown}"
+    );
+    assert_eq!(
+        shown["data"]["activation_needs_human_check"], true,
+        "{shown}"
+    );
+
+    let user_id = registered(&bare, "no-check@example.com").await;
+    assert_eq!(
+        follow_confirmation_link(&bare, user_id).await,
+        "verified_pending",
+        "with no check in force a proven address waits for review"
+    );
+    let user_id = registered(&checked, "with-check@example.com").await;
+    assert_eq!(
+        follow_confirmation_link(&checked, user_id).await,
+        "verified",
+        "the control: the same setting behind a check activates"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 8. The hourly ceiling
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn the_hourly_ceiling_refuses_past_its_places_and_says_which_bound_it_was() {
+    let resources = context().await;
+    set_policy(
+        &resources,
+        SignupPolicyUpdate {
+            hourly_limit: Some(2),
+            ..Default::default()
+        },
+    )
+    .await;
+    // A weak password opens no account, so it uses up no place.
+    for n in 0..3 {
+        let response = AxumTestRequest::post("/api/auth/register")
+            .json(&json!({ "email": format!("weak-{n}@example.com"), "password": "short" }))
+            .send(auth_routes_from(
+                &resources,
+                Ipv4Addr::new(198, 51, 100, 60),
+            ))
+            .await;
+        assert_eq!(response.status(), 400, "weak password {n}");
+    }
+    for n in 0..2 {
+        let (status, body) = register(
+            auth_routes(&resources),
+            &format!("burst-{n}@example.com"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 201, "place {n}: {body}");
+    }
+    assert_eq!(signup_config(auth_routes(&resources)).await["open"], false);
+
+    let (logs, guard) = capture_logs();
+    let (status, body) = register(auth_routes(&resources), "burst-over@example.com", None).await;
+    drop(guard);
+    assert_eq!(status, 429, "the third of two: {body}");
+    assert!(body.to_string().contains(SIGNUP_PAUSED), "{body}");
+    assert!(
+        logs.events().iter().any(|line| line
+            .fields
+            .get("abuse_signal")
+            .is_some_and(|signal| signal == "sign_up_burst")),
+        "the refusal carries the field its alert counts"
+    );
+}
+
+#[tokio::test]
+async fn sign_ups_arriving_together_keep_no_more_places_than_the_ceiling() {
+    let resources = context().await;
+    set_policy(
+        &resources,
+        SignupPolicyUpdate {
+            hourly_limit: Some(2),
+            ..Default::default()
+        },
+    )
+    .await;
+    let service = resources.account_service();
+    let outcomes = join_all((0..6).map(|n| {
+        service.self_register(RegisterRequest {
+            analytics_consent: None,
+            product_updates_email: None,
+            email: format!("together-{n}@example.com"),
+            password: SecretString::from(PASSWORD.to_owned()),
+            display_name: None,
+            legal_acceptance: None,
+        })
+    }))
+    .await;
+    let admitted = outcomes.iter().filter(|outcome| outcome.is_ok()).count();
+    assert!(
+        admitted <= 2,
+        "{admitted} accounts were opened under a ceiling of two"
+    );
+}
+
+#[tokio::test]
+async fn an_environment_that_approves_everyone_has_no_hourly_ceiling() {
+    let mut resources = context().await;
+    let mut config = (*resources.common.config).clone();
+    config.app_behavior.auto_approve_users = true;
+    config.app_behavior.auto_approve_users_from_env = true;
+    resources.common.config = Arc::new(config);
+    set_policy(
+        &resources,
+        SignupPolicyUpdate {
+            hourly_limit: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    for n in 0..3 {
+        let (status, body) = register(
+            auth_routes(&resources),
+            &format!("dev-{n}@example.com"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 201, "sign-up {n}: {body}");
+        assert_eq!(body["user_status"], "active", "{body}");
+        assert!(
+            body["user_id"].is_string(),
+            "an active account is named: {body}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 9. The closed switch holds the accounts already waiting
+// ---------------------------------------------------------------------------
+
+/// Closed, confirming an address still verifies it and activates nobody a
+/// rule would have let in; an admin's own allow does. Open again, the waiting
+/// account activates at its next sign-in.
+#[tokio::test]
+async fn a_closed_switch_holds_a_waiting_account_until_it_reopens() {
+    let resources = self_activating().await;
+    let waiting = registered(&resources, "held-back@example.com").await;
+    let allowed = registered(&resources, "allowed-in@example.com").await;
+    resources
+        .common
+        .repos
+        .pre_approved_emails
+        .allow("allowed-in@example.com", None, None)
+        .await
+        .unwrap();
+    let switch = |open| {
+        set_policy(
+            &resources,
+            SignupPolicyUpdate {
+                open: Some(open),
+                ..Default::default()
+            },
+        )
+    };
+    switch(false).await;
+
+    assert_eq!(
+        follow_confirmation_link(&resources, waiting).await,
+        "verified_pending",
+        "the address is proven, the account stays pending"
+    );
+    let login_while_closed = login(&resources, "held-back@example.com").await;
+    assert_eq!(login_while_closed["user_status"], "pending");
+    assert_eq!(login_while_closed["email_verified"], true);
+    assert_eq!(
+        follow_confirmation_link(&resources, allowed).await,
+        "verified",
+        "an admin allowed this address, whatever the switch says"
+    );
+
+    switch(true).await;
+    login(&resources, "held-back@example.com").await;
+    assert_eq!(
+        status_of(&resources, "held-back@example.com").await,
+        UserStatus::Active,
+        "open again, the next sign-in applies the rule that was waiting"
+    );
+}
+
+/// A stored switch that reads as neither open nor closed activates no waiting
+/// account.
+#[tokio::test]
+async fn a_switch_that_cannot_be_read_holds_a_waiting_account() {
+    let resources = self_activating().await;
+    let waiting = registered(&resources, "unread@example.com").await;
+    resources
+        .agent
+        .database
+        .set_system_setting(SETTING_SIGNUP_OPEN, "maybe")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        follow_confirmation_link(&resources, waiting).await,
+        "verified_pending"
+    );
+    assert_eq!(
+        status_of(&resources, "unread@example.com").await,
+        UserStatus::Pending
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 10. An address that already has an account
+// ---------------------------------------------------------------------------
+
+/// The form answers an address with an account as it answers a new one, and
+/// changes nothing on the account.
+#[tokio::test]
+async fn an_address_with_an_account_is_answered_like_a_new_one() {
+    for resources in [Arc::new(context().await), self_activating().await] {
+        let (first, new) = register(auth_routes(&resources), "taken@example.com", Some("ok")).await;
+        let before = account_at(&resources, "taken@example.com").await;
+        let started = Instant::now();
+        let (second, existing) =
+            register(auth_routes(&resources), "Taken@Example.com", Some("ok")).await;
+        assert!(
+            started.elapsed() >= Duration::from_secs(1),
+            "the answer waits for the time a new account takes"
+        );
+        assert_eq!((first, second), (201, 201), "{existing}");
+        assert_eq!(new, existing, "one answer for both");
+        assert!(new.get("user_id").is_none(), "no account is named: {new}");
+
+        settle(&resources).await;
+        let after = account_at(&resources, "taken@example.com").await;
+        assert_eq!(before.id, after.id);
+        assert_eq!(
+            before.password_hash, after.password_hash,
+            "the existing password stands"
+        );
+        assert_eq!(
+            links_minted(&resources, after.id).await,
+            1,
+            "a second registration mints no link for the first one's account"
+        );
+    }
+}
+
+/// The owner of an address is told by mail what the form does not say, once a
+/// day, whether or not the account has proven its address.
+#[tokio::test]
+async fn the_owner_of_an_address_is_told_by_mail_once_a_day() {
+    let mailbox = Mailbox::start().await;
+    let mut resources = context().await;
+    resources.common.email_service = Some(common::loopback_email_service(&mailbox.origin));
+    registered(&resources, "waiting@example.com").await;
+    registered(&resources, "owner@example.com").await;
+    let owner = account_at(&resources, "owner@example.com").await;
+    resources
+        .common
+        .repos
+        .users
+        .update_status(owner.id, UserStatus::Active, None)
+        .await
+        .unwrap();
+    let notices = || {
+        mailbox
+            .sent()
+            .iter()
+            .filter(|mail| mail.html.contains("You already have an account"))
+            .map(|mail| mail.to.clone())
+            .collect::<Vec<_>>()
+    };
+    settle(&resources).await;
+    assert!(notices().is_empty(), "a new account gets no such mail");
+
+    for (host, email) in [(91, "owner@example.com"), (92, "waiting@example.com")] {
+        let client = Ipv4Addr::new(203, 0, 113, host);
+        for _ in 0..2 {
+            let (status, body) = register(auth_routes_from(&resources, client), email, None).await;
+            assert_eq!(status, 201, "{body}");
+            settle(&resources).await;
+        }
+    }
+    assert_eq!(
+        notices(),
+        [
+            ["owner@example.com".to_owned()],
+            ["waiting@example.com".to_owned()]
+        ],
+        "two sign-ups each, one mail to each owner"
+    );
+}
+
+/// A registration that opened no account leaves its place to the next one.
+#[tokio::test]
+async fn a_spent_hourly_place_is_returned_when_the_address_had_an_account() {
+    let resources = context().await;
+    set_policy(
+        &resources,
+        SignupPolicyUpdate {
+            hourly_limit: Some(2),
+            ..Default::default()
+        },
+    )
+    .await;
+    for _ in 0..3 {
+        let (status, body) = register(auth_routes(&resources), "again@example.com", None).await;
+        assert_eq!(status, 201, "{body}");
+    }
+    let (status, body) = register(
+        auth_routes_from(&resources, Ipv4Addr::new(203, 0, 113, 90)),
+        "second@example.com",
+        None,
+    )
+    .await;
+    assert_eq!(status, 201, "one place is still free: {body}");
+}
+
+// ---------------------------------------------------------------------------
+// 11. The address's domain
+// ---------------------------------------------------------------------------
+
+/// A lookup that finds a mail server for `reachable.org` alone.
+#[derive(Debug)]
+struct OneMailHost;
+
+#[async_trait]
+impl MailHostLookup for OneMailHost {
+    async fn mail_host(&self, domain: &str) -> MailHost {
+        match domain {
+            "reachable.org" => MailHost::Found,
+            "resolver-down.org" => MailHost::Unknown,
+            _ => MailHost::NotFound,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_domain_no_confirmation_can_reach_opens_no_account() {
+    let mut resources = context().await;
+    resources.auth.mail_domains = Some(SignupDomains::new(Arc::new(OneMailHost)));
+    set_policy(
+        &resources,
+        SignupPolicyUpdate {
+            hourly_limit: Some(0),
+            ..Default::default()
+        },
+    )
+    .await;
+    for (n, (email, expected)) in [
+        ("runner@example.com", 400),
+        ("runner@localhost.test", 400),
+        ("runner@mailinator.com", 400),
+        ("runner@nowhere.org", 400),
+        ("runner@reachable.org", 201),
+        ("runner@resolver-down.org", 201),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let peer = Ipv4Addr::new(203, 0, 113, 100 + u8::try_from(n).unwrap());
+        let (status, body) = register(auth_routes_from(&resources, peer), email, None).await;
+        assert_eq!(status, expected, "{email}: {body}");
+        if expected == 400 {
+            assert!(
+                body.to_string().contains(EMAIL_DOMAIN_REFUSED),
+                "{email} is told why: {body}"
+            );
+        }
+    }
 }

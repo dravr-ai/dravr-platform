@@ -19,7 +19,9 @@ use crate::helpers;
 
 use common::create_test_server_resources;
 use helpers::axum_test::AxumTestRequest;
+use helpers::sign_up::with_bot_check;
 use pierre_auth::dto::auth::LoginRequest;
+use pierre_auth::human_check::HumanCheckVerdict;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_services::signup_policy::{set_signup_policy, SignupPolicyUpdate};
 use secrecy::SecretString;
@@ -33,7 +35,7 @@ const PASSWORD: &str = "securePassword123";
 async fn signed_up_and_in(resources: &ServerContext) -> Value {
     let email = format!("waiting-{}@activation.test", Uuid::new_v4());
     let response = AxumTestRequest::post("/api/auth/register")
-        .json(&json!({ "email": email, "password": PASSWORD }))
+        .json(&json!({ "email": email, "password": PASSWORD, "turnstile_token": "vouched" }))
         .send(auth_routes(resources))
         .await;
     assert_eq!(response.status(), 201, "{}", response.body_text());
@@ -59,6 +61,7 @@ async fn a_pending_sign_in_says_review_when_sign_up_is_reviewed() {
             activate_on_verified_email: Some(false),
             ..SignupPolicyUpdate::default()
         },
+        false,
     )
     .await
     .unwrap();
@@ -69,13 +72,17 @@ async fn a_pending_sign_in_says_review_when_sign_up_is_reviewed() {
 
 #[tokio::test]
 async fn a_pending_sign_in_says_confirm_email_when_a_proven_address_activates() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = with_bot_check(
+        &create_test_server_resources().await.unwrap(),
+        HumanCheckVerdict::Passed,
+    );
     set_signup_policy(
         &resources.agent.database,
         SignupPolicyUpdate {
             activate_on_verified_email: Some(true),
             ..SignupPolicyUpdate::default()
         },
+        true,
     )
     .await
     .unwrap();

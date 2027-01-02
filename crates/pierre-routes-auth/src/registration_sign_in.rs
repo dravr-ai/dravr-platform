@@ -25,6 +25,7 @@ use std::fmt;
 use pierre_auth::dto::auth::{RegisterResponse, RegistrationActivation};
 use pierre_auth::oauth2_server::first_party::is_first_party;
 use pierre_auth::oauth2_server::models::AuthorizeRequest;
+use pierre_core::models::UserStatus;
 use pierre_core::redaction::redact_url;
 use serde::Serialize;
 use tracing::warn;
@@ -34,17 +35,64 @@ use crate::signup_guards::RegistrationSignIn;
 use crate::token_grant::authorization_server;
 use crate::AuthRoutesContext;
 
-/// `POST /api/auth/register`'s answer: the registration, plus the code the
-/// app redeems to be signed in when one was minted.
+/// `POST /api/auth/register`'s answer.
+///
+/// One that waits on something ([`Self::waiting`]) is the same whether the
+/// registration opened an account or the address already had one, so it names
+/// no account. One created active names it, and carries the code the app
+/// redeems to be signed in when one was minted.
 #[derive(Serialize)]
 pub(crate) struct PublicRegisterResponse {
-    /// The registration, its keys unchanged
-    #[serde(flatten)]
-    pub registration: RegisterResponse,
+    /// The account, present only when it is active
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<String>,
+    /// The address registered, as the account signs in with it
+    pub email: String,
+    /// `active`, or `pending` while the registration waits on something
+    pub user_status: UserStatus,
+    /// Display name, if the form supplied one
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// What the registration waits on, for a client to word in its own language
+    pub activation: RegistrationActivation,
+    /// The same in an English sentence
+    pub message: &'static str,
     /// The single-use authorization code, present only when the account is
     /// active and the app's sign-in request was accepted
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sign_in_code: Option<String>,
+}
+
+impl PublicRegisterResponse {
+    /// The answer to a registration that created an active account.
+    pub(crate) fn active(registration: &RegisterResponse, sign_in_code: Option<String>) -> Self {
+        Self {
+            user_id: Some(registration.user_id.clone()),
+            email: registration.email.clone(),
+            user_status: registration.user_status,
+            display_name: registration.display_name.clone(),
+            activation: registration.activation,
+            message: registration.activation.message(),
+            sign_in_code,
+        }
+    }
+
+    /// The answer to a registration for `email` that waits on `activation`.
+    pub(crate) const fn waiting(
+        email: String,
+        display_name: Option<String>,
+        activation: RegistrationActivation,
+    ) -> Self {
+        Self {
+            user_id: None,
+            email,
+            user_status: UserStatus::Pending,
+            display_name,
+            activation,
+            message: activation.message(),
+            sign_in_code: None,
+        }
+    }
 }
 
 /// The code is a credential until it is redeemed, so a `{:?}` of the
@@ -52,12 +100,14 @@ pub(crate) struct PublicRegisterResponse {
 impl fmt::Debug for PublicRegisterResponse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PublicRegisterResponse")
-            .field("registration", &self.registration)
+            .field("user_id", &self.user_id)
+            .field("user_status", &self.user_status)
+            .field("activation", &self.activation)
             .field(
                 "sign_in_code",
                 &self.sign_in_code.as_ref().map(|_| "[REDACTED]"),
             )
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 

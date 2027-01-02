@@ -53,7 +53,7 @@ use dravr_tronc::iam::GoogleKeySet;
 use jsonwebtoken::{Algorithm, Validation};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::apple_oidc::APPLE_PROVIDER;
 use crate::config::oauth::FirebaseConfig;
@@ -224,12 +224,7 @@ impl FirebaseAuth {
         let mut claims: FirebaseClaims =
             decode_with_key_set(&self.keys, token, &validation, "Firebase").await?;
 
-        // Extract the provider from firebase.sign_in_provider
-        claims.provider = claims
-            .firebase
-            .sign_in_provider
-            .clone()
-            .unwrap_or_else(|| "unknown".to_owned());
+        claims.provider = accepted_provider(claims.firebase.sign_in_provider.as_deref())?;
 
         info!(
             user_id = %claims.sub,
@@ -246,8 +241,29 @@ impl FirebaseAuth {
     }
 }
 
+/// The provider a token names, when Dravr signs people in with it: Google or
+/// Apple, each of which vouches for the address it hands over. Any other way
+/// into the Firebase project (its own passwords, a phone number, an anonymous
+/// user) is refused.
+fn accepted_provider(provider: Option<&str>) -> AppResult<String> {
+    match provider {
+        Some(accepted @ (GOOGLE_PROVIDER | APPLE_PROVIDER)) => Ok(accepted.to_owned()),
+        other => {
+            warn!(
+                provider = other.unwrap_or("(none)"),
+                "Firebase token refused: its sign-in provider is not one Dravr accepts"
+            );
+            Err(AppError::auth_invalid(
+                "Firebase sign-in provider is not accepted",
+            ))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use pierre_core::errors::ErrorCode;
+
     use super::*;
 
     fn claims(firebase: &Value) -> FirebaseClaims {
@@ -260,6 +276,32 @@ mod tests {
             "firebase": firebase,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn only_google_and_apple_sign_in() {
+        for provider in [GOOGLE_PROVIDER, APPLE_PROVIDER] {
+            assert_eq!(
+                accepted_provider(Some(provider)).ok().as_deref(),
+                Some(provider),
+                "{provider} signs people in"
+            );
+        }
+        for provider in [
+            Some("password"),
+            Some("anonymous"),
+            Some("phone"),
+            Some("custom"),
+            Some("github.com"),
+            None,
+        ] {
+            let refusal = accepted_provider(provider).expect_err("not a way into Dravr");
+            assert_eq!(
+                refusal.code,
+                ErrorCode::AuthInvalid,
+                "{provider:?} is an invalid credential"
+            );
+        }
     }
 
     #[test]

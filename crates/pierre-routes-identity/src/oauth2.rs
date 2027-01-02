@@ -416,7 +416,13 @@ impl OAuth2Routes {
         let (user_id, tenant_id) = if resolved.honours_prompt && requests_fresh_login(&params) {
             (None, None)
         } else {
-            Self::extract_authenticated_user(&headers, &context).await
+            match Self::extract_authenticated_user(&headers, &context).await {
+                Ok(session) => session,
+                Err(error) => {
+                    let text = ConsentText::for_browser(&context.strings, &headers);
+                    return Self::render_oauth_error_response(&error, &text);
+                }
+            }
         };
 
         // If no authenticated user, redirect to login page with OAuth parameters
@@ -464,10 +470,17 @@ impl OAuth2Routes {
         .await
     }
 
+    /// The user and active tenant the request's sign-in cookie names, both
+    /// `None` without a live session.
+    ///
+    /// # Errors
+    ///
+    /// A server error when whether the session ended cannot be read: the
+    /// athlete is told so, never sent to sign in again.
     async fn extract_authenticated_user(
         headers: &HeaderMap,
         context: &OAuth2Context,
-    ) -> (Option<uuid::Uuid>, Option<String>) {
+    ) -> Result<(Option<uuid::Uuid>, Option<String>), OAuth2Error> {
         let Some((cookie, token)) = headers
             .get(header::COOKIE)
             .and_then(|cookie_value| cookie_value.to_str().ok())
@@ -479,11 +492,11 @@ impl OAuth2Routes {
                 )
             })
         else {
-            return (None, None);
+            return Ok((None, None));
         };
-        Self::validate_session_token(cookie, &token, context)
-            .await
-            .map_or((None, None), |(uid, tid)| (Some(uid), tid))
+        Ok(Self::validate_session_token(cookie, &token, context)
+            .await?
+            .map_or((None, None), |(uid, tid)| (Some(uid), tid)))
     }
 
     /// The user and active tenant a sign-in cookie names. An impersonation
@@ -493,27 +506,21 @@ impl OAuth2Routes {
         cookie: SignInCookie,
         token: &str,
         context: &OAuth2Context,
-    ) -> Option<(uuid::Uuid, Option<String>)> {
-        let validated = Self::sign_in_claims(cookie, token, context).await;
-        match validated {
-            Ok(claims) => {
-                info!(
-                    "OAuth authorization for authenticated user_id: {}",
-                    claims.sub
-                );
-                if let Ok(user_uuid) = uuid::Uuid::parse_str(&claims.sub) {
-                    // Get active tenant from claims
-                    Some((user_uuid, claims.active_tenant_id.clone()))
-                } else {
-                    warn!("Invalid user ID format in JWT: {}", claims.sub);
-                    None
-                }
-            }
+    ) -> Result<Option<(uuid::Uuid, Option<String>)>, OAuth2Error> {
+        let claims = match Self::sign_in_claims(cookie, token, context).await {
+            Ok(claims) => claims,
             Err(e) => {
                 warn!("Invalid session token in OAuth authorization: {}", e);
-                None
+                return Ok(None);
             }
-        }
+        };
+        let Ok(user_id) = uuid::Uuid::parse_str(&claims.sub) else {
+            warn!("Invalid user ID format in JWT: {}", claims.sub);
+            return Ok(None);
+        };
+        info!("OAuth authorization for authenticated user_id: {user_id}");
+        let live = Self::session_is_live(context, &claims, user_id).await?;
+        Ok(live.then_some((user_id, claims.active_tenant_id)))
     }
 
     /// The claims a sign-in cookie carries, read by the validator its

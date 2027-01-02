@@ -1188,6 +1188,10 @@ pub const KEY_LINK_OTP_PROMPT: &str = "messaging.link.otp_prompt";
 pub const KEY_LINK_SESSION_EXPIRED: &str = "messaging.link.session_expired";
 /// Key: account linked successfully, flow complete.
 pub const KEY_LINK_SUCCESS: &str = "messaging.link.success";
+/// Key: account linked, and the password chosen at sign-up replaced because
+/// the address had not been confirmed; names "Forgot password?" as the way
+/// to a new one.
+pub const KEY_LINK_SUCCESS_NEW_PASSWORD: &str = "messaging.link.success_new_password";
 /// Key: linked or messaging account is awaiting admin approval.
 ///
 /// Surfaced by [`super::super::services::user_status_gate`] when an inbound

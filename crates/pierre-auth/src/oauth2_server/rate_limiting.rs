@@ -46,6 +46,18 @@ const ACCOUNT_DAY_SECS: u64 = 24 * 60 * 60;
 /// of its own, so filling this one does not lock the account's holder out.
 const ACCOUNT_DAY_FAILURES: u32 = 100;
 
+/// The apps' catalogue key for a sign-in refused for longer than a minute:
+/// "Too many password attempts today. Try again later, or reset your password
+/// to sign in now." No format placeholders.
+pub const KEY_TOO_MANY_ATTEMPTS_TODAY: &str = "accountDeletion.tooManyAttemptsToday";
+
+/// Whether a refused sign-in's `retry_after`, in seconds, outlasts a minute,
+/// so its page says [`KEY_TOO_MANY_ATTEMPTS_TODAY`] and not to wait a minute.
+#[must_use]
+pub const fn outlasts_a_minute(retry_after: u32) -> bool {
+    retry_after > 60
+}
+
 /// Device logins one client address may start per window: a person starts one
 /// and, when it lapses, another.
 const DEVICE_AUTHORIZATION_LIMIT: u32 = 10;

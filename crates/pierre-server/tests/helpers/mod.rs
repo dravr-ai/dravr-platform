@@ -80,6 +80,8 @@ pub(crate) use crate::common::offline_channel;
 /// what a turn put on the wire.
 pub(crate) mod recording_llm;
 pub(crate) mod sciotte_mock;
+/// A bot check that answers as told, the account an address holds, the work a route leaves behind.
+pub(crate) mod sign_up;
 /// A provider key stood in by an account answering from memory, served over
 /// every transport.
 pub(crate) mod stand_in_provider;

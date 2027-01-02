@@ -6,7 +6,7 @@
 
 import { test, expect, request as apiRequest, type APIRequestContext } from '@playwright/test';
 import { attemptSignIn, type SignInOutcome } from './first-party-sign-in';
-import { currentLegalAcceptance } from './fresh-athlete';
+import { currentLegalAcceptance, liftSignupCeilings, pendingAccountId } from './fresh-athlete';
 
 const PIERRE_URL = process.env.PIERRE_URL ?? 'http://127.0.0.1:8081';
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? 'admin@example.com';
@@ -45,6 +45,10 @@ test.describe('register → approve → login — real backend (no mocks)', () =
     const email = `e2e-register-${Date.now()}@example.com`;
     const password = 'NewUserPassw0rd!';
 
+    const adminToken = await accessTokenOf(await loginToken(ctx, ADMIN_EMAIL, ADMIN_PASSWORD));
+    expect(adminToken, 'admin login must succeed').toBeTruthy();
+    await liftSignupCeilings(ctx, adminToken!);
+
     // 1. Register a fresh account against the real backend.
     const regResp = await ctx.post('/api/auth/register', {
       // The form's ticked Terms and Privacy box (carnet#1081): without it the
@@ -53,7 +57,9 @@ test.describe('register → approve → login — real backend (no mocks)', () =
     });
     expect(regResp.status(), `register failed: ${regResp.status()}`).toBe(201);
     const reg = await regResp.json();
-    const userId: string = reg.user_id;
+    // A registration that waits never names its account; the admin queue does.
+    const userId: string =
+      reg.user_status === 'pending' ? await pendingAccountId(ctx, adminToken!, email) : reg.user_id;
     expect(userId).toMatch(/^[0-9a-f-]{36}$/);
     expect(['pending', 'active']).toContain(reg.user_status);
 

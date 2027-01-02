@@ -256,7 +256,16 @@ impl OAuth2Routes {
             signup_source: SignupSource::Apple,
             locale: None,
         };
-        Self::complete_sign_in(context, Provider::Apple, request, federated, headers, text).await
+        Self::complete_sign_in(
+            context,
+            Provider::Apple,
+            client,
+            request,
+            federated,
+            headers,
+            text,
+        )
+        .await
     }
 
     /// Exchange the code over the back channel and verify the ID token it

@@ -70,8 +70,10 @@ use pierre_providers::ProviderRegistry;
 use pierre_runtime_context::{AdminConfigLookup, DataContext};
 use pierre_services::originals_bundle::OriginalsBundleService;
 use pierre_services::passkey_enrolment::PasskeyEnrolment;
+use pierre_services::signup_domains::SignupDomains;
 #[cfg(feature = "health-sync")]
 use pierre_services::sync_failure_notice::SyncFailureNotices;
+use tokio_util::task::TaskTracker;
 
 mod account_deletion;
 mod agent_consent_prompt;
@@ -106,6 +108,8 @@ mod data_export;
 mod dead_grant;
 mod email_verification;
 mod first_sync;
+/// The self-service password reset: one answer for every address, the work done after it
+mod forgot_password;
 /// The health backfill a provider connect starts.
 #[cfg(feature = "health-sync")]
 mod health_backfill;
@@ -135,6 +139,10 @@ mod pending_session;
 mod provider_ai_consent;
 #[cfg(feature = "provider-sciotte")]
 mod provider_link_webhook;
+/// The public register form: the guards, the account, and one answer whether or not the address had one
+mod public_register;
+/// The browser an account was registered in, recognized when it confirms the address
+mod registering_browser;
 mod registration_sign_in;
 #[cfg(feature = "provider-sciotte")]
 mod sciotte;
@@ -179,8 +187,6 @@ mod signin_connected;
 mod signin_extension;
 mod signup_code;
 mod signup_guards;
-
-pub use signup_guards::meter_sign_up;
 /// The RFC 6749 §5.2 error bodies of the password and refresh-token grant.
 mod token_errors;
 /// The first-party `OAuth2` token endpoint: the password and refresh grants
@@ -232,6 +238,7 @@ pub use first_sync::{FirstSyncHook, FirstSyncSlot, CONNECT_RECENT_DAYS};
 pub use pierre_mcp_transport::OAuthCallbackResponse;
 use pierre_services::admin_mail::PendingSignupMail;
 pub use pierre_services::auth::AuthService;
+use pierre_services::auth::SignupSafeguards;
 pub use pierre_services::oauth_flow::OAuthService;
 
 /// Shared state for every auth route handler in this crate.
@@ -296,6 +303,13 @@ pub struct AuthRoutesContext {
     /// The bot check the public register form passes (carnet#1063); `None`
     /// when Turnstile's keys are not configured.
     pub human_check: Option<Arc<dyn HumanCheck>>,
+    /// The check on the domain of an address typed at sign-up (carnet#2224);
+    /// `None` on a local stack, which signs up `example.com` accounts.
+    pub mail_domains: Option<SignupDomains>,
+    /// Tracks what a route leaves running after it answered, so a shutdown
+    /// waits for it: the mails a sign-up or a password reset sends, whose
+    /// time says whether the address has an account.
+    pub background: TaskTracker,
     /// Joins an account a coach's signup code approved to the coach's group
     /// (carnet#1128); `None` in a build without group coaching, where no
     /// coach code can have been minted.
@@ -368,6 +382,8 @@ impl fmt::Debug for AuthRoutesContext {
         debug.field("originals_bundles", &self.originals_bundles);
         debug.field("messaging_strings", &self.messaging_strings);
         debug.field("rate_limiter", &self.rate_limiter);
+        debug.field("human_check", &self.human_check.is_some());
+        debug.field("mail_domains", &self.mail_domains);
         debug.field("group_service", &self.group_service);
         debug.field("admin_jwt_secret", &"[REDACTED]");
         debug.field("passkeys", &self.passkeys);
@@ -407,6 +423,15 @@ impl AuthRoutesContext {
             PendingSignupMail::new(Arc::clone(email), self.config.frontend_url.as_deref())
         }))
         .with_admin_config(self.admin_config.clone())
+        .with_signup_safeguards(self.signup_safeguards())
+    }
+
+    /// What this server checks a stranger's sign-up with.
+    pub(crate) fn signup_safeguards(&self) -> SignupSafeguards {
+        SignupSafeguards {
+            human_check: self.human_check.clone(),
+            mail_domains: self.mail_domains.clone(),
+        }
     }
 }
 
@@ -423,7 +448,10 @@ impl AuthRoutes {
     /// Create all authentication routes (Axum).
     pub fn routes(context: AuthRoutesContext) -> Router {
         let router = Router::new()
-            .route("/api/auth/register", post(login::handle_public_register))
+            .route(
+                "/api/auth/register",
+                post(public_register::handle_public_register),
+            )
             // What the register form needs before it is shown: whether
             // sign-up is open, and the bot check's site key.
             .route(
@@ -466,7 +494,7 @@ impl AuthRoutes {
             )
             .route(
                 "/api/auth/forgot-password",
-                post(login::handle_forgot_password),
+                post(forgot_password::handle_forgot_password),
             )
             .route(
                 "/api/auth/complete-reset",

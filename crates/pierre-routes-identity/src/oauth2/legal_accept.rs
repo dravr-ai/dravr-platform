@@ -223,7 +223,12 @@ impl OAuth2Routes {
             )));
         }
 
-        let (user_id, _) = Self::extract_authenticated_user(headers, context).await;
+        let (user_id, _) = Self::extract_authenticated_user(headers, context)
+            .await
+            .map_err(|error| {
+                let text = ConsentText::for_browser(&context.strings, headers);
+                Box::new(Self::render_oauth_error_response(&error, &text))
+            })?;
         let Some(user_id) = user_id else {
             // Session lapsed between render and submit: restart through login.
             return Err(Box::new(

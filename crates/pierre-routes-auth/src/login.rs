@@ -13,38 +13,32 @@ use axum::{
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
 use std::str::FromStr;
-use tracing::{error, field, field::Empty, info, warn, Span};
+use tracing::{error, field, field::Empty, info, warn, Instrument, Span};
 
-use crate::email_verification::issue_verification_email;
 use crate::owner_proof::clear_proof;
 use crate::password_attempts::meter_password_attempt;
-use crate::registration_sign_in::{registration_sign_in_code, PublicRegisterResponse};
-use crate::signup_code::{hold_link_invite, join_coach_group, meter_signup_code};
-use crate::signup_guards::{
-    client_address, meter_sign_up, pass_human_check, PublicRegisterRequest,
-};
+use crate::registering_browser::RegisteringBrowser;
+use crate::signup_guards::client_address;
 use crate::AuthRoutesContext;
 use pierre_auth::password::verify_password;
 use pierre_auth::security::cookies::{clear_auth_cookie, set_auth_cookie, set_csrf_cookie};
 use pierre_config::constants::error_messages;
-use pierre_core::errors::{AppError, AppResult, ErrorCode};
-use pierre_core::models::{CoachingPersona, ColorScheme, TenantId, UserStatus, SUPPORTED_LOCALES};
+use pierre_core::errors::{AppError, ErrorCode};
+use pierre_core::models::{CoachingPersona, ColorScheme, TenantId, SUPPORTED_LOCALES};
 use pierre_middleware::PeerAddress;
 
 use pierre_auth::dto::auth::{
     AnalyticsConsentRequest, ChangePasswordRequest, CompleteResetRequest, FirebaseLoginRequest,
-    ForgotPasswordRequest, ForgotPasswordResponse, LogoutRequest, RegisterResponse,
-    SessionResponse, UpdateCoachingPersonaRequest, UpdateCoachingRoleRequest, UpdateLocaleRequest,
-    UpdateProfileRequest, UpdateProfileResponse, UpdateThemeRequest, UserInfo, UserStatsResponse,
+    LogoutRequest, RegisterResponse, SessionResponse, UpdateCoachingPersonaRequest,
+    UpdateCoachingRoleRequest, UpdateLocaleRequest, UpdateProfileRequest, UpdateProfileResponse,
+    UpdateThemeRequest, UserInfo, UserStatsResponse,
 };
 
-use dravr_tronc::dates::{Elapsed, Timestamp};
-use pierre_email::ResendEmailService;
+use dravr_tronc::dates::Timestamp;
 use pierre_services::analytics::{analytics, cache_user_cohorts, cache_user_email, hash_id};
-use pierre_services::auth::AuthService;
-use pierre_services::link_token::{generate_link_token, split_link_token};
+use pierre_services::auth::{AuthService, FirebaseSignIn};
+use pierre_services::link_token::split_link_token;
 use pierre_services::product_update_contacts::sync_reader_contact;
-use pierre_services::signup_policy::resolve_signup_policy;
 
 // ---------------------------------------------------------------------------
 // Axum handler functions — called from AuthRoutes::routes() in mod.rs
@@ -59,218 +53,16 @@ pub(crate) fn record_new_account(response: &RegisterResponse) {
     span.record("tenant_id", field::display(response.tenant_id));
 }
 
-/// Fire-and-forget post-registration email dispatch
-///
-/// Sends a "pending review" email for new accounts in Pending status, or a
-/// "welcome / account approved" email for accounts that were auto-approved at
-/// registration time. A Pending account that `self_activates` — sign-up open
-/// to verified addresses — is under no review, so it gets no mail here: the
-/// confirmation link that follows is what activates it. Never fails the parent
-/// request — missing Resend config or transient delivery errors are logged as
-/// warnings only.
-async fn send_post_registration_email(
-    resources: &AuthRoutesContext,
-    email: &str,
-    response: &RegisterResponse,
-    self_activates: bool,
-) {
-    if self_activates && response.user_status == UserStatus::Pending {
-        return;
-    }
-    let Some(email_svc) = resources.email_service.as_ref() else {
-        warn!(
-            user_id = %response.user_id,
-            "Email service not configured — skipping registration confirmation email"
-        );
-        return;
-    };
-
-    let sign_in_url = resources.config.frontend_url.as_deref();
-    match send_registration_email(email_svc, email, response, sign_in_url).await {
-        Ok(()) => info!(
-            user_id = %response.user_id,
-            status = ?response.user_status,
-            "Registration confirmation email sent"
-        ),
-        Err(e) => warn!(
-            user_id = %response.user_id,
-            error = %e,
-            "Failed to send registration confirmation email — user not notified"
-        ),
-    }
-}
-
-/// Send the email matching the new account's status: "account approved" for
-/// one auto-approved at registration, "pending review" otherwise.
-async fn send_registration_email(
-    email_svc: &ResendEmailService,
-    email: &str,
-    response: &RegisterResponse,
-    sign_in_url: Option<&str>,
-) -> AppResult<()> {
-    let display_name = response.display_name.as_deref();
-    if response.user_status == UserStatus::Active {
-        email_svc
-            .send_registration_approved(email, display_name, sign_in_url)
-            .await
-    } else {
-        email_svc
-            .send_registration_pending(email, display_name)
-            .await
-    }
-}
-
-/// Handle public user self-registration
-///
-/// This endpoint allows users to register themselves without admin authentication.
-/// New users are created in "Pending" status by default and require admin approval,
-/// unless `AUTO_APPROVE_USERS` is true or the email domain is in `AUTO_APPROVE_DOMAINS`,
-/// or sign-up is open to verified addresses and the confirmation link activates them.
-///
-/// The sign-up guards apply first, cheapest first (carnet#1063): the client
-/// address's window, then the bot check, then the admin's bounds inside
-/// [`pierre_services::auth::AuthService::self_register`].
-#[tracing::instrument(
-    skip(resources, peer, headers, body),
-    fields(
-        route = "public_register",
-        user_id = Empty,
-        tenant_id = Empty,
-        source = Empty,
-        success = Empty,
-        utm_source = Empty,
-        utm_medium = Empty,
-        utm_campaign = Empty,
-        utm_term = Empty,
-        utm_content = Empty,
-        ref = Empty,
-        placement = Empty,
-        lang = Empty
-    )
-)]
-pub(crate) async fn handle_public_register(
-    State(resources): State<AuthRoutesContext>,
-    peer: PeerAddress,
-    headers: HeaderMap,
-    Json(body): Json<PublicRegisterRequest>,
-) -> Result<Response, AppError> {
-    info!("Public self-registration attempt");
-    body.attribution.record_on_current_span();
-
-    let client = client_address(&resources.rate_limiter, peer, &headers);
-    meter_sign_up(&resources.rate_limiter, client).await?;
-    pass_human_check(
-        resources.human_check.as_deref(),
-        body.turnstile_token
-            .as_ref()
-            .map(ExposeSecret::expose_secret),
-        client,
-    )
-    .await?;
-    let request = body.account;
-    // A group invite is a bearer code too, so carrying one is metered as
-    // entering one is; one attempt however many codes the form carried.
-    if body.signup_code.is_some() || body.group_invite_code.is_some() {
-        meter_signup_code(&resources.rate_limiter, client).await?;
-    }
-
-    let auth_service = resources.account_service();
-    let registered = match body.signup_code.as_ref() {
-        Some(code) => {
-            auth_service
-                .self_register_with_code(request.clone(), code)
-                .await
-        }
-        None => auth_service
-            .self_register(request.clone())
-            .await
-            .map(|response| (response, None)),
-    };
-
-    match registered {
-        Ok((response, redeemed)) => {
-            // notify: record the new user and their personal tenant on the
-            // current span so the NotifyLayer attributes user.signed_up without
-            // re-passing them. The operational tier keys on the tenant, so
-            // without it the event lands on the shared `service` identity.
-            // A sign-up left Pending also raises `user.pending_approval` from
-            // inside self_register(), which is what reaches the admins.
-            record_new_account(&response);
-            info!(
-                target: "notify",
-                event = "user.signed_up",
-                source = "web",
-                "user account created"
-            );
-            if let (Some(redeemed), Ok(user_id)) =
-                (redeemed.as_ref(), uuid::Uuid::parse_str(&response.user_id))
-            {
-                join_coach_group(&resources, redeemed, user_id).await;
-            }
-            if let (Some(code), Ok(user_id)) = (
-                body.group_invite_code.as_ref(),
-                uuid::Uuid::parse_str(&response.user_id),
-            ) {
-                hold_link_invite(&resources, user_id, code).await;
-            }
-            // A code that waits on the address activates it with the
-            // confirmation link: there is no review to announce.
-            let self_activates = redeemed.is_some()
-                || resolve_signup_policy(resources.data.database())
-                    .await
-                    .activate_on_verified_email;
-            send_post_registration_email(&resources, &request.email, &response, self_activates)
-                .await;
-
-            // Prove the address. Deliberately after the status email and
-            // deliberately best-effort: registration has already succeeded, so a
-            // mail failure must not turn a created account into an error the user
-            // reads as "try again". The waiting screen offers a resend.
-            //
-            // Public self-registration only. An admin-created account is vouched
-            // for by the admin who created it, and CLI/service accounts have no
-            // inbox to confirm from.
-            if let Ok(user_id) = uuid::Uuid::parse_str(&response.user_id) {
-                issue_verification_email(
-                    &resources,
-                    user_id,
-                    &request.email,
-                    response.display_name.as_deref(),
-                )
-                .await;
-            }
-
-            // Sign the athlete straight in when the account came out active
-            // and the app asked (carnet#1147): a code the app redeems at
-            // /oauth/token, never a session set here.
-            let sign_in_code =
-                registration_sign_in_code(&resources, &response, body.sign_in.as_ref()).await;
-
-            Ok((
-                StatusCode::CREATED,
-                Json(PublicRegisterResponse {
-                    registration: response,
-                    sign_in_code,
-                }),
-            )
-                .into_response())
-        }
-        Err(e) => {
-            if e.is_server_fault() {
-                error!("Public registration failed: {}", e);
-            } else {
-                warn!("Public registration refused: {}", e);
-            }
-            Err(e)
-        }
-    }
-}
-
 /// Handle Firebase authentication login
 ///
-/// Authenticates users via Firebase ID tokens (Google Sign-In, Apple, etc.)
+/// Authenticates users via Firebase ID tokens minted for Google or Apple.
+///
+/// A sign-in that opens an account passes what the register form passes, in
+/// the same order (carnet#2224): the client address's window, the admin's
+/// bounds, then the bot check on the token its form sent. An athlete who has
+/// an account meets none of them.
 #[tracing::instrument(
-    skip(resources, request),
+    skip(resources, peer, headers, request),
     fields(
         route = "firebase_login",
         user_id = Empty,
@@ -288,6 +80,8 @@ pub(crate) async fn handle_public_register(
 )]
 pub(crate) async fn handle_firebase_login(
     State(resources): State<AuthRoutesContext>,
+    peer: PeerAddress,
+    headers: HeaderMap,
     Json(request): Json<FirebaseLoginRequest>,
 ) -> Result<Response, AppError> {
     // A first federated sign-in creates the account inside the service, whose
@@ -298,12 +92,27 @@ pub(crate) async fn handle_firebase_login(
         AppError::invalid_input("Firebase authentication is not configured on this server")
     })?;
 
-    let auth_service = resources.account_service();
+    let signed_in = async {
+        let sign_in =
+            FirebaseSignIn::prove(request.id_token.expose_secret(), firebase_auth).await?;
+        let identity = sign_in.identity();
+        let auth_service = resources.account_service();
+        auth_service
+            .admit_federated_sign_up(
+                &identity,
+                &resources.rate_limiter,
+                client_address(&resources.rate_limiter, peer, &headers),
+                request
+                    .turnstile_token
+                    .as_ref()
+                    .map(ExposeSecret::expose_secret),
+            )
+            .await?;
+        auth_service.login_with_federated_identity(identity).await
+    }
+    .await;
 
-    match auth_service
-        .login_with_firebase(request, firebase_auth)
-        .await
-    {
+    match signed_in {
         Ok(mut response) => {
             // Clone JWT for cookie (also included in JSON response for API clients)
             let jwt_token = response
@@ -698,9 +507,15 @@ pub(crate) async fn handle_change_password(
 /// Public endpoint — no authentication required. The reset token acts as proof
 /// of authorization (issued by an admin). The user provides the token and their
 /// chosen new password. The token is consumed atomically to prevent replay.
-#[tracing::instrument(skip(resources, request), fields(route = "complete_reset"))]
+///
+/// On an account whose address was never proven, and that another browser
+/// registered, what that browser may still hold ends first, as it does when
+/// the address is confirmed. The browser that sets the new password is then
+/// the one that confirming from keeps it.
+#[tracing::instrument(skip(resources, headers, request), fields(route = "complete_reset"))]
 pub(crate) async fn handle_complete_reset(
     State(resources): State<AuthRoutesContext>,
+    headers: HeaderMap,
     Json(request): Json<CompleteResetRequest>,
 ) -> Result<Response, AppError> {
     // Validate new password strength
@@ -716,15 +531,77 @@ pub(crate) async fn handle_complete_reset(
         ));
     };
 
+    let browser = RegisteringBrowser::recognize_or_mint(&headers);
+    // Ending a stranger's credentials takes seconds, and the code is spent
+    // first: a page closed meanwhile must not leave the account without the
+    // password it asked for.
+    let background = resources.background.clone();
+    let bound = background
+        .spawn(
+            async move {
+                reset_password(
+                    &resources,
+                    &selector,
+                    &verifier_hash,
+                    request.new_password,
+                    &browser,
+                )
+                .await
+                .map(|bound| bound.then_some(browser))
+            }
+            .in_current_span(),
+        )
+        .await
+        .map_err(|e| AppError::internal(format!("The password reset did not finish: {e}")))??;
+
+    let mut response = (
+        StatusCode::OK,
+        Json(json!({ "message": "Password has been reset successfully" })),
+    )
+        .into_response();
+    if let Some(browser) = bound {
+        browser.remember(response.headers_mut());
+    }
+    Ok(response)
+}
+
+/// Spend the reset code and set the password it allows, apart from the HTTP
+/// shape. Returns whether the account recorded `browser` as the one that chose
+/// the new password.
+async fn reset_password(
+    resources: &AuthRoutesContext,
+    selector: &str,
+    verifier_hash: &str,
+    new_password: SecretString,
+    browser: &RegisteringBrowser,
+) -> Result<bool, AppError> {
     // Consume the token: selector lookup, verifier check, single-use + attempt lockout.
     let user_id = resources
         .repos
         .password_reset
-        .consume_token(&selector, &verifier_hash)
+        .consume_token(selector, verifier_hash)
         .await?;
 
+    // Read before anything changes: an account that cannot be read keeps the
+    // password it has, and the person asks for another code.
+    let user = resources
+        .repos
+        .users
+        .get_global(user_id)
+        .await
+        .inspect_err(|e| {
+            error!(user_id = %user_id, error = %e, "Password not reset: the account could not be read");
+        })?
+        .ok_or_else(|| AppError::not_found("User"))?;
+
     // Hash the new password using the service helper
-    let password_hash = AuthService::hash_password(request.new_password).await?;
+    let password_hash = AuthService::hash_password(new_password).await?;
+
+    // The new password must not join a stranger's sessions and keys
+    let service = resources.account_service();
+    service
+        .discard_unproven_credentials(user_id, Some(browser.hash()))
+        .await?;
 
     // Update the user's password
     resources
@@ -757,139 +634,22 @@ pub(crate) async fn handle_complete_reset(
         .await?;
 
     // Guesses at the old password no longer hold the account's holder out.
-    lift_refused_password_block(&resources, user_id).await;
+    resources
+        .rate_limiter
+        .forget_refused_passwords(&user.email)
+        .await;
+
+    // Failing that, confirming the address asks for a new password once more
+    let bound = service
+        .bind_reset_password(user_id, browser.hash())
+        .await
+        .unwrap_or_else(|e| {
+            error!(user_id = %user_id, error = %e, "Password reset but its browser not recorded");
+            false
+        });
 
     info!(user_id = %user_id, "Password reset completed via one-time token");
-
-    Ok((
-        StatusCode::OK,
-        Json(json!({ "message": "Password has been reset successfully" })),
-    )
-        .into_response())
-}
-
-/// Forget the refused passwords counted against the account `user_id`, whose
-/// password was just reset.
-///
-/// The password is already changed and the token spent, so an account that
-/// cannot be read here is logged, never answered as a failed reset: its
-/// windows close on their own.
-async fn lift_refused_password_block(resources: &AuthRoutesContext, user_id: uuid::Uuid) {
-    match resources.repos.users.get_global(user_id).await {
-        Ok(Some(user)) => {
-            resources
-                .rate_limiter
-                .forget_refused_passwords(&user.email)
-                .await;
-        }
-        Ok(None) => warn!(user_id = %user_id, "Account gone once its password was reset"),
-        Err(e) => error!(
-            user_id = %user_id,
-            error = %e,
-            "Password reset, but its refused-password windows were not forgotten"
-        ),
-    }
-}
-
-/// Handle self-service forgot-password requests
-///
-/// Generates a high-entropy `<selector>.<verifier>` reset token, stores the selector
-/// plus the verifier's SHA-256 hash with a 15-minute TTL, and emails the token to the
-/// user (if Resend is configured).
-///
-/// Security: Always returns HTTP 200 with an identical message regardless of whether
-/// the email exists, to prevent account enumeration attacks.
-#[tracing::instrument(skip(resources, request), fields(route = "forgot_password"))]
-pub(crate) async fn handle_forgot_password(
-    State(resources): State<AuthRoutesContext>,
-    Json(request): Json<ForgotPasswordRequest>,
-) -> Result<Response, AppError> {
-    use pierre_config::constants::password_reset;
-
-    let anti_enum_message =
-        "If an account with that email exists, a reset code has been sent.".to_owned();
-
-    // Basic email format validation
-    if !request.email.contains('@') || request.email.len() < 5 {
-        return Err(AppError::invalid_input("Invalid email format"));
-    }
-
-    // Look up user — if not found, return the same success message (anti-enumeration)
-    let user = resources.repos.users.get_by_email(&request.email).await?;
-
-    let Some(user) = user else {
-        info!("Forgot password requested for nonexistent email (anti-enumeration)");
-        return Ok((
-            StatusCode::OK,
-            Json(ForgotPasswordResponse {
-                message: anti_enum_message,
-            }),
-        )
-            .into_response());
-    };
-
-    // Rate limit: max N codes per hour per user
-    let one_hour_ago = Timestamp::now() - Elapsed::hours(1);
-    let recent_count = resources
-        .repos
-        .password_reset
-        .count_recent_tokens(user.id, one_hour_ago)
-        .await?;
-
-    if recent_count >= password_reset::MAX_CODES_PER_HOUR {
-        info!(
-            user_id = %user.id,
-            recent_count = recent_count,
-            "Rate limit reached for password reset codes — skipping silently"
-        );
-        return Ok((
-            StatusCode::OK,
-            Json(ForgotPasswordResponse {
-                message: anti_enum_message,
-            }),
-        )
-            .into_response());
-    }
-
-    // Generate a high-entropy "<selector>.<verifier>" reset token; only the verifier's
-    // SHA-256 hash + the plaintext selector are stored. Retires the brute-forceable
-    // 6-digit code (T3MP3ST F1 / CWE-307).
-    let generated = generate_link_token();
-
-    // Store with short TTL
-    resources
-        .repos
-        .password_reset
-        .store_token_with_ttl(
-            user.id,
-            &generated.selector,
-            &generated.verifier_hash,
-            password_reset::CREATED_BY_SELF_SERVICE,
-            password_reset::CODE_TTL_MINUTES,
-        )
-        .await?;
-
-    // Send email (or log warning if Resend not configured)
-    if let Some(email_svc) = &resources.email_service {
-        if let Err(e) = email_svc
-            .send_password_reset_code(&request.email, &generated.token)
-            .await
-        {
-            warn!(error = %e, "Failed to send password reset email — user will not receive code");
-        }
-    } else {
-        warn!("Email service not configured — password reset code generated but not delivered");
-    }
-
-    info!(user_id = %user.id, "Password reset code issued via self-service flow");
-
-    Ok((
-        StatusCode::OK,
-        Json(ForgotPasswordResponse {
-            message: anti_enum_message,
-        }),
-    )
-        .into_response())
+    Ok(bound)
 }
 
 /// Handle user stats request for dashboard

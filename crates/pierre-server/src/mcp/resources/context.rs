@@ -57,7 +57,7 @@ use pierre_auth::google_oidc::{google_callback_url, GoogleOidcClient};
 use pierre_routes_identity::PasskeyApprovals;
 #[cfg(feature = "protocol-rest")]
 use pierre_routes_identity::{AppleSignIn, GoogleSignIn};
-use pierre_services::auth::AuthService;
+use pierre_services::auth::{AuthService, SignupSafeguards};
 #[cfg(feature = "protocol-rest")]
 use pierre_tool_runtime::read_subject::may_read_others;
 #[cfg(feature = "protocol-rest")]
@@ -194,6 +194,10 @@ impl ServerContext {
                 self.common.config.frontend_url.as_deref(),
             )
         }))
+        .with_signup_safeguards(SignupSafeguards {
+            human_check: self.auth.human_check.clone(),
+            mail_domains: self.auth.mail_domains.clone(),
+        })
     }
 }
 
@@ -310,6 +314,8 @@ impl ServerContext {
             },
             rate_limiter: self.auth.oauth2_rate_limiter.clone(),
             human_check: self.auth.human_check.clone(),
+            mail_domains: self.auth.mail_domains.clone(),
+            background: self.common.turns.tracker(),
             #[cfg(feature = "tools-groups")]
             group_service: Some(self.common.group_service.clone()),
             #[cfg(not(feature = "tools-groups"))]

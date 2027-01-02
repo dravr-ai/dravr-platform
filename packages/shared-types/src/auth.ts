@@ -321,7 +321,11 @@ export interface LoginResponse {
 
 /** Response from registration endpoint */
 export interface RegisterResponse {
-  user_id: string;
+  /**
+   * The new account, named only when it is active at once. A registration that
+   * waits answers the same whether or not the address already had an account.
+   */
+  user_id?: string;
   email: string;
   /** Account status at creation time ("pending" or "active") */
   user_status: 'pending' | 'active' | 'suspended';
@@ -344,13 +348,15 @@ export interface RegisterResponse {
 /**
  * Response from `GET /api/auth/signup-config`, read before the register form renders.
  *
- * `open` is false while an admin has paused sign-up (the kill switch, or the
- * daily ceiling reached). A non-null `turnstile_site_key` means the server checks
+ * `open` is false while sign-up is paused (the admin's kill switch, or a
+ * ceiling reached). `open_with_code` stays true while only a ceiling is: a
+ * signup code is exempt from both. A non-null `turnstile_site_key` means the server checks
  * a Cloudflare Turnstile token on every registration, so the form must render
  * the widget and send its token as `turnstile_token`.
  */
 export interface SignupConfig {
   open: boolean;
+  open_with_code: boolean;
   turnstile_site_key: string | null;
   /** What the form's required legal box shows and sends back (carnet#1081). */
   legal: LegalRequirement;
@@ -450,6 +456,12 @@ export type EmailConfirmationStatus = 'verified' | 'verified_pending' | 'expired
 /** Response from `POST /api/auth/verify-email`. */
 export interface EmailConfirmationResponse {
   status: EmailConfirmationStatus;
+  /**
+   * The single-use code for `POST /api/auth/complete-reset`, when confirming
+   * from another browser than the one that registered replaced the password:
+   * the page asks for a new one.
+   */
+  reset_token?: string;
 }
 
 /** Response from Firebase login */

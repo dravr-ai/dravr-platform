@@ -226,7 +226,16 @@ impl OAuth2Routes {
             signup_source: SignupSource::Google,
             locale: None,
         };
-        Self::complete_sign_in(context, Provider::Google, request, federated, headers, text).await
+        Self::complete_sign_in(
+            context,
+            Provider::Google,
+            client,
+            request,
+            federated,
+            headers,
+            text,
+        )
+        .await
     }
 
     /// Exchange the code over the back channel, proving the transaction's

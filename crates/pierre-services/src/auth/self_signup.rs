@@ -9,18 +9,62 @@
 //! with sign-up open to verified addresses, proving the address as what
 //! activates the account.
 
+use std::fmt;
+use std::sync::Arc;
+
 use tracing::{info, warn};
+use uuid::Uuid;
 
 use pierre_auth::dto::auth::{RegisterRequest, RegisterResponse, RegistrationActivation};
-use pierre_core::errors::{AppError, AppResult};
+use pierre_auth::human_check::HumanCheck;
+use pierre_core::constants::error_messages;
+use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::{LegalAcceptanceSource, LegalAcceptanceSurface, User, UserStatus};
 
 use super::AuthService;
 use crate::admin_ops::{activate_pending_sign_up, AccountCaller};
 use crate::import_tombstones::email_held;
-use crate::signup_policy::{admit_self_signup, resolve_signup_policy};
+use crate::signup_domains::SignupDomains;
+use crate::signup_policy::{
+    admit_self_signup, admits_waiting_accounts, refuse_if_paused, SignupPlace,
+};
+
+/// What this server checks a stranger's sign-up with, beyond the admin's
+/// bounds.
+#[derive(Clone, Default)]
+pub struct SignupSafeguards {
+    /// The bot check the public form runs, `None` without real keys;
+    /// activation on a proven address works only behind one
+    pub human_check: Option<Arc<dyn HumanCheck>>,
+    /// The check on a typed address's domain; `None` on a local stack
+    pub mail_domains: Option<SignupDomains>,
+}
+
+impl fmt::Debug for SignupSafeguards {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SignupSafeguards")
+            .field("human_check", &self.human_check.is_some())
+            .field("mail_domains", &self.mail_domains)
+            .finish()
+    }
+}
+
+/// Whether `error` refuses a registration because an account holds the
+/// address. Never shown to whoever typed it on the public form.
+#[must_use]
+pub fn is_address_taken(error: &AppError) -> bool {
+    error.code == ErrorCode::PermissionDenied
+        && error.message.ends_with(error_messages::USER_ALREADY_EXISTS)
+}
 
 impl AuthService {
+    /// Check strangers' sign-ups with `safeguards`.
+    #[must_use]
+    pub fn with_signup_safeguards(mut self, safeguards: SignupSafeguards) -> Self {
+        self.safeguards = safeguards;
+        self
+    }
+
     /// Register an account through a door any stranger can reach: the public
     /// form, the messaging link page, in-chat sign-up.
     ///
@@ -35,10 +79,8 @@ impl AuthService {
     /// error registration returns (invalid email, weak password, an
     /// existing account).
     pub async fn self_register(&self, request: RegisterRequest) -> AppResult<RegisterResponse> {
-        self.admit_self_signup().await?;
-        self.register_through(
+        self.register_in_place(
             request,
-            false,
             LegalAcceptanceSource::Signup,
             LegalAcceptanceSurface::Web,
         )
@@ -55,35 +97,93 @@ impl AuthService {
         &self,
         request: RegisterRequest,
     ) -> AppResult<RegisterResponse> {
-        self.admit_self_signup().await?;
-        self.register_through(
+        self.register_in_place(
             request,
-            false,
             LegalAcceptanceSource::LinkPage,
             LegalAcceptanceSurface::Messaging,
         )
         .await
     }
 
-    /// Refuse a self-serve sign-up the admin's bounds do not admit
+    /// Register within the admin's bounds, returning the place taken in the
+    /// hourly ceiling when no account came of it.
+    async fn register_in_place(
+        &self,
+        request: RegisterRequest,
+        legal_source: LegalAcceptanceSource,
+        legal_surface: LegalAcceptanceSurface,
+    ) -> AppResult<RegisterResponse> {
+        let place = self.admit_self_signup().await?;
+        let registered = self
+            .register_through(request, false, legal_source, legal_surface)
+            .await;
+        if registered.is_err() {
+            place.give_back(self.data.repos()).await;
+        }
+        registered
+    }
+
+    /// Refuse now what the admin's bounds would refuse a self-serve sign-up
+    /// for, taking no place: for a door with checks of its own to run before
+    /// the account is written.
+    ///
+    /// # Errors
+    ///
+    /// Returns a quota-exceeded error when sign-up is paused.
+    pub async fn refuse_if_signup_paused(&self) -> AppResult<()> {
+        refuse_if_paused(self.data.database(), self.data.repos()).await
+    }
+
+    /// What the public form tells a registration for `email` it waits on,
+    /// whether or not an account holds the address: the rules' answer, with
+    /// `code_vouched` saying the form carried a live signup code. It leaves
+    /// out an account deleted from the address, which would say one existed;
+    /// that person learns they are in review once the address is theirs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the stored auto-approval setting cannot be read.
+    pub async fn announced_activation(
+        &self,
+        email: &str,
+        code_vouched: bool,
+    ) -> AppResult<RegistrationActivation> {
+        let admission = self.admission_by_rule(email).await?;
+        Ok(if admission.admits(false) {
+            RegistrationActivation::Active
+        } else if code_vouched || admission.waits_for_proof() {
+            RegistrationActivation::ConfirmEmail
+        } else {
+            RegistrationActivation::Review
+        })
+    }
+
+    /// Admit a self-serve sign-up into the admin's bounds
     /// ([`admit_self_signup`]).
-    pub(super) async fn admit_self_signup(&self) -> AppResult<()> {
-        admit_self_signup(self.data.database(), self.data.repos().users.as_ref()).await
+    ///
+    /// A server whose environment sets `AUTO_APPROVE_USERS=true` admits
+    /// everyone on purpose (local development, the SDK's test server): its
+    /// sign-ups take no place, so the hourly ceiling never fills there. The
+    /// switch and the 24-hour ceiling hold all the same.
+    pub(super) async fn admit_self_signup(&self) -> AppResult<SignupPlace> {
+        let posture = &self.config.app_behavior;
+        if posture.auto_approve_users_from_env && posture.auto_approve_users {
+            self.refuse_if_signup_paused().await?;
+            return Ok(SignupPlace::none());
+        }
+        admit_self_signup(self.data.database(), self.data.repos()).await
     }
 
-    /// Whether proving the address activates an account no auto-approval rule
-    /// admitted: sign-up open to verified addresses (carnet#1063).
-    pub(super) async fn activates_on_verified_email(&self) -> bool {
-        resolve_signup_policy(self.data.database())
-            .await
-            .activate_on_verified_email
-    }
-
-    /// Whether proving `email` activates its new account: sign-up is open to
-    /// verified addresses and no tombstone holds the address. A deleted
-    /// account's email waits for an admin or an explicit clear.
-    pub(super) async fn activates_on_verified(&self, email: &str) -> bool {
-        self.activates_on_verified_email().await && !email_held(self.data.repos(), email).await
+    /// Whether a rule admits `email` once it is proven. Rules that cannot be
+    /// read admit nobody.
+    pub(super) async fn admitted_once_proven(&self, email: &str) -> bool {
+        match self.admission_for(email).await {
+            Ok(admission) => admission.waits_for_proof(),
+            Err(e) => {
+                warn!(error = %e, "Could not read the sign-up rules; the account waits for review");
+                false
+            }
+        }
     }
 
     /// Whether a sign-up rule may activate `user` without an admin deciding:
@@ -102,20 +202,21 @@ impl AuthService {
             && !email_held(self.data.repos(), &user.email).await
     }
 
-    /// Re-evaluate auto-approval for existing Pending users.
+    /// Re-evaluate the sign-up rules for an existing Pending user.
     ///
-    /// When `AUTO_APPROVE_DOMAINS` gains a domain — or an admin allow-lists
-    /// the exact address — after a user registered, their account stays
-    /// Pending forever. This method promotes them to Active on their next
-    /// login if their email now qualifies, attributing `approved_by` to the
-    /// allow-listing admin when the promotion comes from a per-email
-    /// pre-approval.
+    /// When `AUTO_APPROVE_DOMAINS` gains a domain, an admin allow-lists the
+    /// exact address or sign-up opens to verified addresses after a user
+    /// registered, this promotes them to Active on their next login,
+    /// attributing `approved_by` to the allow-listing admin when the promotion
+    /// comes from a per-email pre-approval. A signup code entered before the
+    /// address was proven is applied here too.
     ///
-    /// With sign-up open to verified addresses, a proven address qualifies
-    /// too ([`Self::verified_and_self_activating`]); an unproven one never
-    /// does, at login or anywhere else. Nor does one a deleted account's
-    /// tombstone holds, until it is explicitly cleared, nor an account that
-    /// holds the admin role, ever ([`Self::may_self_activate`]).
+    /// Each of those asks for a proven address; only `AUTO_APPROVE_USERS`
+    /// does not (`super::approval`). While the sign-up switch is closed only
+    /// an admin's own allow promotes. An address a deleted account's
+    /// tombstone holds is never promoted until it is explicitly cleared, nor
+    /// an account that holds the admin role, ever
+    /// ([`Self::may_self_activate`]).
     ///
     /// `user` is the caller's earlier read, and the promotion lands only
     /// while the stored account is still pending
@@ -128,26 +229,23 @@ impl AuthService {
         if !self.may_self_activate(user).await {
             return Ok(());
         }
+        let proven = self.address_proven(user.id).await;
 
         // A signup code entered before the address was proven (carnet#1128).
-        if let Some(redemption) = self.code_awaiting_activation(user).await {
-            let stored = self.activate_by_code(user, redemption.granted_by).await?;
-            user.user_status = stored.user_status;
-            user.approved_at = stored.approved_at;
-            return Ok(());
+        if proven && admits_waiting_accounts(self.data.database()).await {
+            if let Some(redemption) = self.code_awaiting_activation(user.id).await {
+                let stored = self.activate_by_code(user, redemption.granted_by).await?;
+                user.user_status = stored.user_status;
+                user.approved_at = stored.approved_at;
+                return Ok(());
+            }
         }
 
-        if !self.should_auto_approve_email(&user.email).await?
-            && !self.verified_and_self_activating(user.id).await
-        {
+        let admission = self.admission_for(&user.email).await?;
+        if !admission.admits(proven) {
             return Ok(());
         }
-
-        let allowed_by = self
-            .pre_approval_for(&user.email)
-            .await
-            .and_then(|entry| entry.allowed_by);
-        let rule = AccountCaller::sign_up_rule(self.existing_admin(allowed_by).await);
+        let rule = AccountCaller::sign_up_rule(admission.approved_by());
         let activation =
             activate_pending_sign_up(self.data.repos(), &rule.acting_on(user.clone())?).await?;
         // Said only of an activation that landed; one that did not is
@@ -161,13 +259,10 @@ impl AuthService {
         Ok(())
     }
 
-    /// Whether `user_id` has proven their address while sign-up is open to
-    /// verified addresses. A verification state that cannot be read counts as
-    /// unproven, so a database hiccup never activates an account.
-    pub(super) async fn verified_and_self_activating(&self, user_id: uuid::Uuid) -> bool {
-        if !self.activates_on_verified_email().await {
-            return false;
-        }
+    /// Whether `user_id` has proven their address. A verification state that
+    /// cannot be read counts as unproven, so a database hiccup never
+    /// activates an account.
+    async fn address_proven(&self, user_id: Uuid) -> bool {
         match self
             .data
             .repos()
@@ -185,19 +280,20 @@ impl AuthService {
 
     /// Whether `user`, still Pending, waits only on proving its address: no
     /// admin is asked to review it, so the next step is the confirmation
-    /// link, not an approval. That holds while sign-up is open to verified
-    /// addresses (and no tombstone holds the address), or when a signup code
-    /// it redeemed waits for the proof (carnet#1128). A state that cannot be
-    /// read counts as not waiting on the address, so the athlete is told the
-    /// account is in review rather than sent after a link that activates
-    /// nothing.
+    /// link, not an approval. That holds while a rule admits the address once
+    /// it is proven (`super::approval`), or when a signup code it redeemed
+    /// waits for the proof (carnet#1128) and sign-up is open. A state that
+    /// cannot be read counts as not waiting on the address, so the athlete is
+    /// told the account is in review rather than sent after a link that
+    /// activates nothing.
     pub async fn awaits_email_proof(&self, user: &User) -> bool {
         // An admin's account waits on an admin's approval, whatever it
         // proves ([`Self::may_self_activate`]).
         if user.user_status != UserStatus::Pending || user.role.is_admin() {
             return false;
         }
-        match self.email_already_proven(user).await {
+        let repos = self.data.repos();
+        match repos.email_verification.is_verified(user.id).await {
             Ok(false) => {}
             Ok(true) => return false,
             Err(e) => {
@@ -205,16 +301,11 @@ impl AuthService {
                 return false;
             }
         }
-        if self.activates_on_verified(&user.email).await {
+        if self.admitted_once_proven(&user.email).await {
             return true;
         }
-        match self.data.repos().signup_codes.redemption_for(user.id).await {
-            Ok(redemption) => redemption.is_some_and(|r| r.activated_at.is_none()),
-            Err(e) => {
-                warn!(user_id = %user.id, error = %e, "Could not read the account's signup code; reporting the account as in review");
-                false
-            }
-        }
+        admits_waiting_accounts(self.data.database()).await
+            && self.code_awaiting_activation(user.id).await.is_some()
     }
 
     /// What `user` waits on, as a registration would have answered: `Active`
@@ -223,7 +314,7 @@ impl AuthService {
     /// `Review`. `None` for a suspended account, which waits on nothing.
     ///
     /// Nothing about self-activation is stored on the account, so this
-    /// re-derives it from the inputs registration used: the sign-up policy,
+    /// re-derives it from the inputs registration used: the sign-up rules,
     /// the address's tombstone, a signup code waiting on the proof, and
     /// whether the address is already proven.
     pub async fn activation_of(&self, user: &User) -> Option<RegistrationActivation> {
@@ -247,8 +338,9 @@ impl AuthService {
     /// per-email pre-approval, or a domain on the allow-list.
     ///
     /// That keeps one code path working in both postures. While the deployment is
-    /// invite-only the user stays `Pending`, but *verified* pending, so the waiting
-    /// screen can say the address is confirmed and review is what's outstanding.
+    /// invite-only, or its sign-up switch closed, the user stays `Pending`, but
+    /// *verified* pending, so the waiting screen can say the address is
+    /// confirmed and review is what's outstanding.
     /// Open sign-up to verified addresses (`signup_activate_on_verified_email`)
     /// and the same call promotes them immediately, with no second
     /// implementation for "open signup".
@@ -264,7 +356,7 @@ impl AuthService {
     /// Returns an error if the user cannot be loaded or the status write fails.
     pub async fn apply_approval_after_verification(
         &self,
-        user_id: uuid::Uuid,
+        user_id: Uuid,
         first_proof: bool,
     ) -> AppResult<UserStatus> {
         let Some(mut user) = self.data.repos().users.get_global(user_id).await? else {
