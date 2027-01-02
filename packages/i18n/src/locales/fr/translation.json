@@ -104,6 +104,7 @@
     "passwordRequired": "Saisis ton mot de passe.",
     "passwordIncorrect": "Ce mot de passe est incorrect.",
     "tooManyAttempts": "Trop de tentatives de mot de passe. Attends une minute, puis réessaie.",
+    "tooManyAttemptsToday": "Trop de tentatives de mot de passe aujourd’hui. Réessaie plus tard, ou connecte-toi avec Google ou Apple.",
     "failed": "Ton compte n’a pas pu être supprimé. Réessaie dans un instant.",
     "blocker": {
       "owns_coaching_group": "Tu es propriétaire du groupe « {{detail}} »",
@@ -854,6 +855,7 @@
     "confirmEmailButton": "Confirmer mon adresse",
     "confirmingEmail": "Confirmation…",
     "emailConfirmedPendingBody": "Merci, tu as fait ta part. Un administrateur doit encore approuver le compte, et tu recevras un e-mail dès que ce sera fait.",
+    "emailConfirmedNewPasswordBody": "Cette adresse a été confirmée dans un autre navigateur que celui de l’inscription : le premier mot de passe ne fonctionne plus. Choisis-en un nouveau pour te connecter.",
     "loginFailed": "La connexion a échoué",
     "logoutSuccess": "Tu es déconnecté de Dravr.",
     "nameFieldLabel": "Nom",
@@ -3908,6 +3910,7 @@
       "signup_failed": "Je n'ai pas pu créer le compte. Réessaie dans un instant, ou tape « cancel » pour arrêter.",
       "signup_offer": "Aucun compte Dravr avec {0}. Je peux t'en créer un tout de suite — réponds « oui » pour continuer, ou « cancel » pour arrêter.",
       "success": "Ton compte est maintenant lié ! Tu peux discuter avec Dravr depuis ce canal.\n\nTape « logout » à tout moment pour te déconnecter.",
+      "success_new_password": "Ce canal est maintenant lié à ton compte. Ton adresse n’avait pas encore été confirmée : le mot de passe choisi à l’inscription ne fonctionne plus. Utilise « Mot de passe oublié ? » sur la page de connexion pour en choisir un nouveau.\n\nTape « logout » à tout moment pour te déconnecter.",
       "too_many_attempts": "Trop de tentatives incorrectes. La session de liaison est annulée. Envoie un message pour recommencer.",
       "verification_error": "Une erreur est survenue lors de la vérification de ton compte. Réessaie."
     },

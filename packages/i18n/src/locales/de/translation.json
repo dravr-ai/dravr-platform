@@ -104,6 +104,7 @@
     "passwordRequired": "Gib dein Passwort ein.",
     "passwordIncorrect": "Dieses Passwort ist falsch.",
     "tooManyAttempts": "Zu viele Passwortversuche. Warte eine Minute und versuch es dann noch einmal.",
+    "tooManyAttemptsToday": "Zu viele Passwortversuche heute. Versuch es später noch einmal oder melde dich mit Google oder Apple an.",
     "failed": "Dein Konto konnte nicht gelöscht werden. Versuch es gleich noch einmal.",
     "blocker": {
       "owns_coaching_group": "Dir gehört die Gruppe „{{detail}}“",
@@ -854,6 +855,7 @@
     "confirmEmailButton": "Meine Adresse bestätigen",
     "confirmingEmail": "Wird bestätigt…",
     "emailConfirmedPendingBody": "Danke — dein Teil ist erledigt. Ein Administrator muss das Konto noch freigeben, und du bekommst eine E-Mail, sobald das passiert ist.",
+    "emailConfirmedNewPasswordBody": "Diese Adresse wurde in einem anderen Browser bestätigt als bei der Registrierung. Das erste Passwort funktioniert deshalb nicht mehr. Wähle ein neues, um dich anzumelden.",
     "loginFailed": "Anmeldung fehlgeschlagen",
     "logoutSuccess": "Du bist von Dravr abgemeldet.",
     "nameFieldLabel": "Name",
@@ -3908,6 +3910,7 @@
       "signup_failed": "Ich konnte das Konto nicht anlegen. Versuch es gleich noch einmal oder tippe „cancel\", um abzubrechen.",
       "signup_offer": "Kein Dravr-Konto fuer {0}. Ich kann sofort eins anlegen - antworte mit „ja\", um fortzufahren, oder „cancel\", um abzubrechen.",
       "success": "Dein Konto ist jetzt verknüpft! Du kannst über diesen Kanal mit Dravr chatten.\n\nTippe jederzeit „logout\", um dich abzumelden.",
+      "success_new_password": "Dieser Kanal ist jetzt mit deinem Konto verknüpft. Deine Adresse war noch nicht bestätigt, deshalb funktioniert das bei der Registrierung gewählte Passwort nicht mehr: Lege über „Passwort vergessen?“ auf der Anmeldeseite ein neues fest.\n\nTippe jederzeit „logout“, um dich abzumelden.",
       "too_many_attempts": "Zu viele falsche Versuche. Die Verknüpfungssitzung wurde abgebrochen. Schreib eine Nachricht, um neu zu beginnen.",
       "verification_error": "Beim Überprüfen deines Kontos ist etwas schiefgelaufen. Bitte versuch es erneut."
     },

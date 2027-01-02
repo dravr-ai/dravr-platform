@@ -104,6 +104,7 @@
     "passwordRequired": "Escribe tu contraseña.",
     "passwordIncorrect": "Esa contraseña es incorrecta.",
     "tooManyAttempts": "Demasiados intentos de contraseña. Espera un minuto y vuelve a intentarlo.",
+    "tooManyAttemptsToday": "Demasiados intentos de contraseña hoy. Vuelve a intentarlo más tarde o inicia sesión con Google o Apple.",
     "failed": "No se pudo eliminar tu cuenta. Inténtalo de nuevo en un momento.",
     "blocker": {
       "owns_coaching_group": "Eres propietario del grupo «{{detail}}»",
@@ -854,6 +855,7 @@
     "confirmEmailButton": "Confirmar mi dirección",
     "confirmingEmail": "Confirmando…",
     "emailConfirmedPendingBody": "Gracias, tu parte ya está hecha. Un administrador todavía tiene que aprobar la cuenta y recibirás un correo en cuanto lo haga.",
+    "emailConfirmedNewPasswordBody": "Esta dirección se confirmó en un navegador distinto al del registro, así que la primera contraseña ya no funciona. Elige una nueva para iniciar sesión.",
     "loginFailed": "No se pudo iniciar sesión",
     "logoutSuccess": "Has cerrado sesión en Dravr.",
     "nameFieldLabel": "Nombre",
@@ -3908,6 +3910,7 @@
       "signup_failed": "No pude crear la cuenta. Intentalo de nuevo en un momento o escribe «cancel» para detener.",
       "signup_offer": "No hay ninguna cuenta de Dravr con {0}. Puedo crearte una ahora mismo: responde «si» para continuar o «cancel» para detener.",
       "success": "¡Tu cuenta se ha vinculado correctamente! Ya puedes hablar con Dravr desde este canal.\n\nEscribe «logout» en cualquier momento para desconectar.",
+      "success_new_password": "Este canal ya está vinculado a tu cuenta. Tu dirección aún no estaba confirmada, así que la contraseña elegida al registrarte ya no funciona: usa «¿Olvidaste tu contraseña?» en la página de inicio de sesión para elegir una nueva.\n\nEscribe «logout» en cualquier momento para desconectar.",
       "too_many_attempts": "Demasiados intentos incorrectos. La sesión de vinculación se ha cancelado. Envía un mensaje para empezar de nuevo.",
       "verification_error": "Ocurrió un error al verificar tu cuenta. Inténtalo de nuevo."
     },

@@ -104,6 +104,7 @@
     "passwordRequired": "Enter your password.",
     "passwordIncorrect": "That password is incorrect.",
     "tooManyAttempts": "Too many password attempts. Wait a minute, then try again.",
+    "tooManyAttemptsToday": "Too many password attempts today. Try again later, or sign in with Google or Apple.",
     "failed": "Your account could not be deleted. Try again in a moment.",
     "blocker": {
       "owns_coaching_group": "You own the group “{{detail}}”",
@@ -854,6 +855,7 @@
     "confirmEmailButton": "Confirm my address",
     "confirmingEmail": "Confirming…",
     "emailConfirmedPendingBody": "Thanks — that's your part done. An administrator still needs to approve the account, and you'll get an email the moment they do.",
+    "emailConfirmedNewPasswordBody": "This address was confirmed in a different browser from the one that signed up, so the first password no longer works. Choose a new one to sign in.",
     "loginFailed": "Sign-in failed",
     "logoutSuccess": "You are signed out of Dravr.",
     "nameFieldLabel": "Name",
@@ -3908,6 +3910,7 @@
       "signup_failed": "I couldn't create the account. Try again in a moment, or type \"cancel\" to stop.",
       "signup_offer": "No Dravr account for {0}. I can create one right now - reply \"yes\" to continue, or \"cancel\" to stop.",
       "success": "Your account has been linked successfully! You can now chat with Dravr through this channel.\n\nType \"logout\" anytime to disconnect.",
+      "success_new_password": "This channel is now linked to your account. Your address had not been confirmed yet, so the password chosen at sign-up no longer works: use \"Forgot password?\" on the sign-in page to set a new one.\n\nType \"logout\" anytime to disconnect.",
       "too_many_attempts": "Too many incorrect attempts. The linking session has been cancelled. Send a message to start again.",
       "verification_error": "Something went wrong verifying your account. Please try again."
     },

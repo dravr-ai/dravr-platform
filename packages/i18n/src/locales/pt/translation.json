@@ -104,6 +104,7 @@
     "passwordRequired": "Digite sua senha.",
     "passwordIncorrect": "Essa senha está incorreta.",
     "tooManyAttempts": "Muitas tentativas de senha. Espere um minuto e tente de novo.",
+    "tooManyAttemptsToday": "Demasiadas tentativas de palavra-passe hoje. Tenta novamente mais tarde ou inicia sessão com o Google ou a Apple.",
     "failed": "Não foi possível excluir sua conta. Tente de novo em instantes.",
     "blocker": {
       "owns_coaching_group": "Você é dono do grupo “{{detail}}”",
@@ -854,6 +855,7 @@
     "confirmEmailButton": "Confirmar o meu endereço",
     "confirmingEmail": "A confirmar…",
     "emailConfirmedPendingBody": "Obrigado — a tua parte está feita. Um administrador ainda tem de aprovar a conta e vais receber um e-mail assim que o fizer.",
+    "emailConfirmedNewPasswordBody": "Este endereço foi confirmado num navegador diferente daquele em que te registaste, por isso a primeira palavra-passe já não funciona. Escolhe uma nova para iniciar sessão.",
     "loginFailed": "Não foi possível entrar",
     "logoutSuccess": "Saíste do Dravr.",
     "nameFieldLabel": "Nome",
@@ -3908,6 +3910,7 @@
       "signup_failed": "Nao consegui criar a conta. Tenta novamente daqui a pouco, ou escreve «cancel» para parar.",
       "signup_offer": "Nenhuma conta Dravr com {0}. Posso criar uma agora mesmo - responde «sim» para continuar, ou «cancel» para parar.",
       "success": "A tua conta foi ligada com sucesso! Já podes falar com o Dravr através deste canal.\n\nEscreve «logout» a qualquer momento para desligar.",
+      "success_new_password": "Este canal está agora associado à tua conta. O teu endereço ainda não estava confirmado, por isso a palavra-passe escolhida no registo já não funciona: usa «Esqueceste-te da palavra-passe?» na página de início de sessão para escolher uma nova.\n\nEscreve «logout» a qualquer momento para desligar.",
       "too_many_attempts": "Demasiadas tentativas incorretas. A sessão de ligação foi cancelada. Envia uma mensagem para começar de novo.",
       "verification_error": "Algo correu mal a verificar a tua conta. Tenta de novo."
     },

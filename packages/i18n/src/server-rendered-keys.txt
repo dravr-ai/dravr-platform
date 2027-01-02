@@ -827,6 +827,7 @@ messaging.link.signup_created
 messaging.link.signup_failed
 messaging.link.signup_offer
 messaging.link.success
+messaging.link.success_new_password
 messaging.link.too_many_attempts
 messaging.link.verification_error
 messaging.live_read.overtaken
